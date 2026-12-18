@@ -47,7 +47,7 @@ Format: Gebru et al., *Datasheets for Datasets* (CACM 2021). Numbers from the pa
 ## Distribution
 
 - Open download on Hugging Face under CC BY 4.0, the source licence. Cite the source corpus and the OpenPopBench paper.
-- Includes the tables, query files, Task 2 flags, checksums, Croissant metadata and the v1.0 result files. Each version has a DOI.
+- Includes the tables, query files, Task 2 flags, checksums, Croissant metadata and the v1.0 result files.
 
 ## Maintenance
 

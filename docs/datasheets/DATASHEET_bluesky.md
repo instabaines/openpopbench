@@ -61,7 +61,7 @@ Format: Gebru et al., *Datasheets for Datasets* (CACM 2021). Numbers from the pa
 
 ## Distribution
 
-- **Rebuild package (no tables).** As for Reddit, no Bluesky tables are hosted or redistributed. A Hugging Face dataset (with a DOI) holds:
+- **Rebuild package (no tables).** As for Reddit, no Bluesky tables are hosted or redistributed. A Hugging Face dataset holds:
   - a permutation of integers that fixes account numbering (`bluesky_id_perm.parquet`);
   - the accounts of each sampled tier (`tier_{S,Mid,M}_members.parquet`);
   - checksums of the three source files and content hashes of every table and query file;
