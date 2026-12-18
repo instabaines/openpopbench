@@ -32,7 +32,7 @@
 
 --- a/mshgat_bench.py
 +++ b/mshgat_bench.py
-@@ -0,0 +1,138 @@
+@@ -0,0 +1,143 @@
 +"""B2: MS-HGAT (exact sparse port, see sparse_ops.py / test_equiv.py) on benchmark tables (paper, Appendix C).
 +
 +    MSHGAT_SPARSE=1 python mshgat_bench.py BENCH FLOORS.parquet OUTDIR DEVICE SEED [BUDGET_HOURS=20] [EPOCHS=50]
@@ -119,6 +119,11 @@
 +    model.train(); return {k: v / n for k, v in s.items()}
 +
 +
++if os.environ.get("LEAK_INPUTS"):   # training-side leakage test, step A (paper, Section 6.1)
++    sys.path.insert(0, os.path.join(os.environ.get("OPB_ROOT", "."), "benchmark_build", "leakage")); import leak_inputs
++    leak_inputs.check(user_size=user_size, train=train, valid=valid, graph_edges=graph.edge_index,
++                      hyper_slices={k: A.indices() for k, A in hyper[0].items()},
++                      hyper_shape=[list(A.shape) for A in hyper[0].values()], hyper_roots=hyper[1])
 +if os.environ.get("PROBE"):   # feasibility probe (probe_util.py): real training steps, then exit
 +    sys.path.insert(0, os.path.join(os.environ.get("OPB_ROOT", "."), "benchmark_build")); from probe_util import probe
 +    _it = {}

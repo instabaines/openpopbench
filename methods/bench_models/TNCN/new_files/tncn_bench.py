@@ -89,6 +89,16 @@ log(f"config: Table 5 row {TGB_NAME} (nearest TGB dataset by edge count to {E_be
 log(f"{N:,} participants, {data.num_nodes:,} nodes, {E:,} edges (train {train_data.num_events:,}, val {val_data.num_events:,}); args {vars(args)}")
 
 
+if os.environ.get("LEAK_INPUTS"):   # training-side leakage test, step A (paper, Section 6.1)
+    # Config choice, train/validation streams, the training-negative id range, node-table size and the initial model.
+    # (Validation negatives are drawn from range(N), N = participants table, identical by construction of the cut.)
+    sys.path.insert(0, os.path.join(os.environ.get("OPB_ROOT", "."), "benchmark_build", "leakage")); import leak_inputs
+    td = lambda d: [d.src, d.dst, d.t, d.msg]
+    leak_inputs.check(tgb_config=TGB_NAME, args={k: str(v) for k, v in vars(args).items()}, node_table=int(data.num_nodes),
+                      train=td(train_data), val=td(val_data), train_neg_range=[min_dst_idx, max_dst_idx], n_participants=N,
+                      init_model={k: dict(v.state_dict()) for k, v in model.items()})
+
+
 def find_neighbor(neighbor_loader, n_id, k=1):      # released, verbatim
     for i in range(k-1):
         n_id, _, _ = neighbor_loader(n_id)

@@ -95,6 +95,13 @@ model = runner.model; dev = next(model.parameters()).device
 model.event_sampler = None     # change (5): no thinning-based acc/RMSE during validation (500 draws x N marks); selection is by loglike, as released
 log(f"released config: {exp['trainer_config']} | {exp['model_config']}")
 
+if os.environ.get("LEAK_INPUTS"):   # training-side leakage test, step A (paper, Section 6.1)
+    # The exported train/dev/test json (test = a validation subsample), the experiment config without its output path,
+    # and the initial model built by the released Runner.
+    sys.path.insert(0, os.path.join(os.environ.get("OPB_ROOT", "."), "benchmark_build", "leakage")); import leak_inputs
+    e2 = copy.deepcopy(exp); e2["base_config"].pop("base_dir", None)
+    leak_inputs.check(train_json=("file", f"{D}/train.json"), dev_json=("file", f"{D}/dev.json"), test_json=("file", f"{D}/test.json"),
+                      n_marks=N, experiment=e2, init_model=dict(model.state_dict()))
 if os.environ.get("PROBE"):   # feasibility probe: real training steps through the released loss
     sys.path.insert(0, os.path.join(os.environ.get("OPB_ROOT", "."), "benchmark_build")); from probe_util import probe
     from easy_tpp.preprocess import TPPDataLoader

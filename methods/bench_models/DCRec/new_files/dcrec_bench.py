@@ -100,6 +100,15 @@ dev = config['device']
 tok2id = dataset.field2token_id['item_id']
 iid = torch.tensor([tok2id[str(p)] for p in range(N)], dtype=torch.long, device=dev)      # internal id of participant p
 first = torch.from_numpy(pa_["f"]).to(dev); elig = torch.from_numpy(pa_["is_crawled"].astype(bool) if "is_crawled" in pa_ else np.ones(N, bool)).to(dev)
+if os.environ.get("LEAK_INPUTS"):   # training-side leakage test, step A (paper, Section 6.1)
+    # Training sessions, the validation-selection queries (the trainer's valid_data) and item list are the exported folder
+    # D; the graphs are built from it. Plus the initial model.
+    sys.path.insert(0, os.path.join(os.environ.get("OPB_ROOT", "."), "benchmark_build", "leakage")); import leak_inputs
+    def g_(g):   # DGL graphs: node count, edge list and edge data
+        if not hasattr(g, "edges"): return g
+        return dict(n=int(g.num_nodes()), edges=list(g.edges()), edata={k: v for k, v in g.edata.items()})
+    leak_inputs.check(export_dir=("dir", D), iid=iid, adj_graph=g_(adj_graph), sim_graph=g_(sim_graph), user_edges=g_(user_edges),
+                      init_model=dict(model.state_dict()))
 
 
 @torch.no_grad()

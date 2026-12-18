@@ -80,6 +80,15 @@ tok = dataset.field2token_id["item_id"]
 iid = torch.tensor([tok[str(p)] for p in range(N)], dtype=torch.long, device=dev)
 first = torch.from_numpy(pa_["f"]).to(dev); elig = torch.from_numpy(pa_["is_crawled"].astype(bool) if "is_crawled" in pa_ else np.ones(N, bool)).to(dev)
 L = config["MAX_ITEM_LIST_LENGTH"]
+if os.environ.get("LEAK_INPUTS"):   # training-side leakage test, step A (paper, Section 6.1)
+    # RecBole builds its datasets (and the semantic augmentation) from the exported folder D; validation ranking reads
+    # val_sel, eligibility and first-seen times as compared with validation query times.
+    sys.path.insert(0, os.path.join(os.environ.get("OPB_ROOT", "."), "benchmark_build", "leakage")); import leak_inputs
+    vt = ev["t"][cstart[qc[val_sel]] + qp[val_sel]]; tmax = int(vt.max())
+    leak_inputs.check(export_dir=("dir", D), val_sel=val_sel, val_query_cascade_pos=[qc[val_sel], qp[val_sel], vt],
+                      val_ncand=fl.n_candidates.values[val_sel], elig=elig, iid=iid,
+                      first_seen_vs_val=np.where(pa_["f"] <= tmax, pa_["f"], np.iinfo(np.int64).max),
+                      n_train_inter=len(train_data.dataset), init_model=dict(model.state_dict()))
 
 
 @torch.no_grad()

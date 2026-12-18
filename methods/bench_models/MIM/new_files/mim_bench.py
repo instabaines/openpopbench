@@ -91,6 +91,12 @@ log(f"graphs built in {time.time() - t_g:.0f} s")
 model = trans_to_cuda(MIMIDP(graph=relation_graph, hypergraphs=[HG_Item, HG_User], opt=opt, reverse=True, dropout=opt.dropout))
 R.model = model; R.opt = opt
 
+if os.environ.get("LEAK_INPUTS"):   # training-side leakage test, step A (paper, Section 6.1)
+    # The relation graph and hypergraphs are deterministic functions of the exported folder D (graphs from train cascades).
+    sys.path.insert(0, os.path.join(os.environ.get("OPB_ROOT", "."), "benchmark_build", "leakage")); import leak_inputs
+    leak_inputs.check(export_dir=("dir", D), train=train, valid=valid, user_size=user_size,
+                      opt={k: str(v) for k, v in vars(opt).items() if k not in ("save_path",)})
+
 if os.environ.get("PROBE"):   # feasibility probe: real released training steps
     sys.path.insert(0, os.path.join(os.environ.get("OPB_ROOT", "."), "benchmark_build")); from probe_util import probe
     import Constants

@@ -109,6 +109,14 @@ def ranks(idx):
 val_rows = np.flatnonzero(fl.split.values == "val"); rs = np.random.RandomState(SEED)
 val_sel = np.sort(rs.choice(val_rows, min(5000, len(val_rows)), replace=False))
 ndcg10 = lambda r: float(np.where(r <= 10, 1 / np.log2(r + 1), 0).mean())
+if os.environ.get("LEAK_INPUTS"):   # training-side leakage test, step A (paper, Section 6.1)
+    # Training sessions and sizes (the sampler draws negatives from 1..itemnum), and everything validation ranking reads:
+    # the validation query arrays, eligibility, and first-seen times as compared with validation query times.
+    sys.path.insert(0, os.path.join(os.environ.get("OPB_ROOT", "."), "benchmark_build", "leakage")); import leak_inputs
+    S_, y_, tq_, Pm_ = query_arrays(val_sel); tmax = int(tq_.max())
+    leak_inputs.check(user_train=user_train, usernum=usernum, itemnum=itemnum, args=vars(args), val_sel=val_sel,
+                      val_queries=[S_, y_, tq_, Pm_], val_ncand=fl.n_candidates.values[val_sel], elig=elig,
+                      first_seen_vs_val=np.where(first <= tmax, first, np.iinfo(np.int64).max))
 sampler = WarpSampler(user_train, usernum, itemnum, batch_size=args.batch_size, maxlen=args.maxlen, n_workers=3)
 ck = f"{OUT}/sasrec_seed{SEED}.ckpt"; best, hist, t0, last_eval = -1.0, [], time.time(), time.time()
 try:

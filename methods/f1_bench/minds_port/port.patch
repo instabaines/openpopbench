@@ -1,7 +1,7 @@
 
 --- a/minds_bench.py
 +++ b/minds_bench.py
-@@ -0,0 +1,122 @@
+@@ -0,0 +1,126 @@
 +"""B4: MINDS (AAAI 2024, cspjiao/MINDS @ ce9fac0) on benchmark tables. Released model, loss and hyperparameters.
 +
 +    PYTHONPATH=../pydeps_dhg python minds_bench.py BENCH FLOORS.parquet OUTDIR DEVICE SEED [BUDGET_HOURS=8] [EPOCHS=50]
@@ -72,6 +72,10 @@
 +    return torch.zeros(Bz, L, user_size, device=seq.device).scatter_(2, masked, float("-inf"))
 +
 +
++if os.environ.get("LEAK_INPUTS"):   # training-side leakage test, step A (paper, Section 6.1)
++    # The hypergraphs are a deterministic function of (train cascades, train times, user_size, STEP); the relation graph of eg.
++    sys.path.insert(0, os.path.join(os.environ.get("OPB_ROOT", "."), "benchmark_build", "leakage")); import leak_inputs
++    leak_inputs.check(user_size=user_size, train=train, valid=valid, social_edges=[eg["src"], eg["dst"]], hyper_params=[EMB, STEP, LR, LAM])
 +if os.environ.get("PROBE"):   # feasibility probe (probe_util.py): real training steps, then exit
 +    sys.path.insert(0, os.path.join(os.environ.get("OPB_ROOT", "."), "benchmark_build")); from probe_util import probe
 +    _it = {}

@@ -5,7 +5,7 @@ Format: Gebru et al., *Datasheets for Datasets* (CACM 2021). Numbers from the pa
 ## Motivation
 
 - **Purpose.** The same three tasks as the other OpenPopBench datasets. This dataset covers a platform where participation mostly repeats earlier ties: 96% of test forwards come from a chat with an earlier tie to the source.
-- **Creators.** The OpenPopBench authors. The source corpus is the public US 2024 election Telegram corpus (Harvard Dataverse, doi:10.7910/DVN/1M5KHX).
+- **Creators.** The OpenPopBench authors. The source corpus is the public US 2024 election Telegram corpus of Blas, Luceri and Ferrara (WWW '25 Companion, doi:10.1145/3701716.3715297), released on Harvard Dataverse (doi:10.7910/DVN/1M5KHX).
 
 ## Composition
 

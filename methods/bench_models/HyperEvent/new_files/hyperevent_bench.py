@@ -95,6 +95,16 @@ log(f"released adjacency tables ready in {time.time() - t_a:.0f} s")
 s_tr, d_tr, t_tr, a_tr = s_tr_c.to(dev), d_tr_c.to(dev), t_tr_c.to(dev), a_tr_c.to(dev)
 s_va, d_va, t_va, a_va = s_va_c.to(dev), d_va_c.to(dev), t_va_c.to(dev), a_va_c.to(dev)
 min_dst_idx, max_dst_idx = int(dst.min()), int(dst.max())
+if os.environ.get("LEAK_INPUTS"):   # training-side leakage test, step A (paper, Section 6.1)
+    # Config choice, the released train/validation segment tables, the training-negative id range, the validation
+    # negatives (first pass) and the initial model.
+    sys.path.insert(0, os.path.join(os.environ.get("OPB_ROOT", "."), "benchmark_build", "leakage")); import leak_inputs
+    dataset.load_val_ns(); vneg = leak_inputs.Acc()
+    for i in range(s_va_c.size(1)):
+        src_i, dst_i, ts_i = get_batch(s_va_c, d_va_c, t_va_c, i); vneg.add(load_ns_eval(dataset, "val", src_i, dst_i, ts_i))
+    leak_inputs.check(tgb_config=TGB_NAME, params=params, node_table=NN, train_segments=[s_tr_c, d_tr_c, t_tr_c, a_tr_c],
+                      val_segments=[s_va_c, d_va_c, t_va_c, a_va_c], train_neg_range=[min_dst_idx, max_dst_idx], val_negatives=vneg,
+                      init_model=dict(model.state_dict()))
 best, hist, t0 = 0.0, [], time.time()
 SCORE_ONLY = os.environ.get("SCORE_ONLY") == "1"   # change (4), 2026-10-30: score the saved best checkpoint, no training
 for epoch in range(0 if SCORE_ONLY else params["num_epochs"]):

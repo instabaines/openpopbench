@@ -71,7 +71,12 @@ log(f"{N:,} participants, {C:,} cascades, {E:,} edges (train {trm.sum():,}, val 
 train_neighbor_sampler = get_neighbor_sampler(data=train_data, sample_neighbor_strategy=args.sample_neighbor_strategy, time_scaling_factor=args.time_scaling_factor, seed=0)
 full_neighbor_sampler = get_neighbor_sampler(data=full_data, sample_neighbor_strategy=args.sample_neighbor_strategy, time_scaling_factor=args.time_scaling_factor, seed=1)
 train_neg_edge_sampler = NegativeEdgeSampler(src_node_ids=train_data.src_node_ids, dst_node_ids=train_data.dst_node_ids)
-val_neg_edge_sampler = NegativeEdgeSampler(src_node_ids=full_data.src_node_ids, dst_node_ids=full_data.dst_node_ids, seed=0)
+# Change (training-side leakage test, 2026-11-26; paper, Section 6.1): the released script draws
+# validation negatives from every destination in the FULL data, which includes accounts that take part only in the test
+# window. They are now drawn from the events before the test window (train + validation), so checkpoint selection uses
+# nothing at or after the test start.
+pre_test = mk(ts < test_start)
+val_neg_edge_sampler = NegativeEdgeSampler(src_node_ids=pre_test.src_node_ids, dst_node_ids=pre_test.dst_node_ids, seed=0)
 train_idx_data_loader = get_idx_data_loader(indices_list=list(range(len(train_data.src_node_ids))), batch_size=args.batch_size, shuffle=False)
 val_idx_data_loader = get_idx_data_loader(indices_list=list(range(len(val_data.src_node_ids))), batch_size=args.batch_size, shuffle=False)
 
@@ -103,9 +108,43 @@ log("vectorised 'recent' sampler equals the released sampler on 5,000 random (no
 if os.environ.get("DRYRUN"): sys.exit(0)                # CPU check of the export and the sampler equivalence
 
 set_random_seed(seed=SEED, deterministic_alg=True)
-random_projections = RandomProjectionModule(node_num=NN, edge_num=E + 1, dim_factor=args.rp_dim_factor, num_layer=args.rp_num_layer,
-                                            time_decay_weight=args.rp_time_decay_weight, device=args.device, use_matrix=args.rp_use_matrix,
-                                            beginning_time=train_data.node_interact_times[0], not_scale=args.rp_not_scale, enforce_dim=args.enforce_dim)
+# Change (training-side leakage test, 2026-11-26): the released module (i) sets the projection dimension from the TOTAL
+# edge count, test events included, and (ii) draws the projections over the whole node table from the global RNG, at
+# construction and at every reset, so the number of future cascades changes every node's draw and every later random
+# draw (model initialisation, dropout). Now (i) the dimension uses the events before the test window (same formula),
+# and (ii) row i of the projection matrix is drawn from its own generator keyed by (seed, reset index, block of i), and
+# the module's own draws run on a forked RNG that is restored afterwards. Same distribution, N(0, 1/dim) per entry;
+# a node's row no longer depends on how many nodes the table holds.
+import math  # noqa: E402
+E_PRE = int((ts < test_start).sum())
+RP_DIM = args.enforce_dim if args.enforce_dim != -1 else int(math.log(E_PRE * 2)) * args.rp_dim_factor
+assert RP_DIM < NN, "projection dimension must stay below the node count (released min(.., node_num) branch not reached)"
+_fork = lambda: torch.random.fork_rng(devices=[torch.cuda.current_device()] if torch.cuda.is_available() else [])
+with _fork():
+    random_projections = RandomProjectionModule(node_num=NN, edge_num=E + 1, dim_factor=args.rp_dim_factor, num_layer=args.rp_num_layer,
+                                                time_decay_weight=args.rp_time_decay_weight, device=args.device, use_matrix=args.rp_use_matrix,
+                                                beginning_time=train_data.node_interact_times[0], not_scale=args.rp_not_scale, enforce_dim=RP_DIM)
+
+
+def _per_node_draw(rp, key, B=4096):
+    P = rp.random_projections[0]; n, d = P.shape; out = torch.empty(n, d)
+    for b in range(0, n, B):
+        g = torch.Generator().manual_seed(((SEED * 1_000_003) + key) * 1_000_003 + b // B)
+        out[b:b + min(B, n - b)] = torch.randn(B, d, generator=g)[:min(B, n - b)]          # full block drawn: rows are prefix-stable
+    P.data.copy_((out / math.sqrt(rp.dim)).to(P.device))
+
+
+_released_reset = random_projections.reset_random_projections
+def _reset_keyed():
+    with _fork(): _released_reset()                                                     # zero the walk matrices, rewind the clock
+    if not random_projections.use_matrix: _per_node_draw(random_projections, random_projections._k)
+    random_projections._k += 1
+random_projections._k = 0; random_projections.reset_random_projections = _reset_keyed
+with _fork():   # the module's MLP was initialised right after the node-table draw: re-initialise it from its own stream
+    torch.manual_seed(SEED * 1_000_003 + 7)
+    for _m in random_projections.modules():
+        if isinstance(_m, nn.Linear): _m.reset_parameters()
+random_projections.reset_random_projections()                                           # initial draw (key 0)
 backbone = TPNet(node_raw_features=node_raw_features, edge_raw_features=edge_raw_features, neighbor_sampler=train_neighbor_sampler,
                  time_feat_dim=args.time_feat_dim, random_projections=None if args.encode_not_rp else random_projections,
                  num_neighbors=args.num_neighbors, num_layers=args.num_layers, dropout=args.dropout, device=args.device)
@@ -124,6 +163,7 @@ cstart_ev = pd.DataFrame({"c": ev["cascade_id"], "p": ev["participant_id"], "r":
 @torch.no_grad()
 def score_all(rows, chunk=int(os.environ.get("SCORE_CHUNK", 8192))):
     """Released update stream from a reset; full-candidate rank of each floors query in `rows` (ascending event_row)."""
+    random_projections._k = 10 ** 6                    # scoring draw: the same key in every run, trained or score-only
     model.eval(); model[0].set_neighbor_sampler(fast); random_projections.reset_random_projections()
     Rk = np.zeros(len(rows)); nc = np.zeros(len(rows)); ptr = 0; pending = []
     prefix = cstart_ev.groupby("c")
@@ -145,6 +185,22 @@ def score_all(rows, chunk=int(os.environ.get("SCORE_CHUNK", 8192))):
     return Rk, nc
 
 
+if os.environ.get("LEAK_INPUTS"):   # training-side leakage test, step A (paper, Section 6.1)
+    # Training stream, validation stream, the negative pools both draw from, table sizes and the initial model (which
+    # includes the random projections) -- everything training and checkpoint selection read.
+    sys.path.insert(0, os.path.join(os.environ.get("OPB_ROOT", "."), "benchmark_build", "leakage")); import leak_inputs
+    dd = lambda d: [d.src_node_ids, d.dst_node_ids, d.node_interact_times, d.edge_ids]
+    # Node and edge tables hold rows for every cascade and event (scoring needs them); rows of cascades and events from
+    # the test window on are untouched until their events arrive. Table-sized tensors are therefore fingerprinted on the
+    # rows that exist before the test window, and the pre-test table sizes are recorded instead of the totals.
+    NN_PRE = N + 1 + int(ev["cascade_id"][ts < test_start].max()) + 1
+    cut_rows = lambda v: v[:NN_PRE] if v.dim() and v.shape[0] == NN else (v[:E_PRE + 1] if v.dim() and v.shape[0] == E + 1 else v)
+    leak_inputs.check(node_table_pre=NN_PRE, edge_table_pre=E_PRE + 1, rp_dim=int(random_projections.dim),
+                      train=dd(train_data), val=dd(val_data),
+                      train_neg_pool=[train_neg_edge_sampler.unique_src_node_ids, train_neg_edge_sampler.unique_dst_node_ids],
+                      val_neg_pool=[val_neg_edge_sampler.unique_src_node_ids, val_neg_edge_sampler.unique_dst_node_ids],
+                      init_model={k: cut_rows(v) for k, v in model.state_dict().items()},
+                      args={k: str(v) for k, v in vars(args).items() if k != "device"})
 hist = []; t0 = time.time()
 if os.environ.get("MAX_EPOCHS"): args.num_epochs = int(os.environ["MAX_EPOCHS"])   # one full epoch at scale (paper, Section 4.4)
 for epoch in range(0 if os.environ.get("SCORE_ONLY") else args.num_epochs):   # SCORE_ONLY=1: score the saved checkpoint in OUT (leakage test, 2026-11-08)

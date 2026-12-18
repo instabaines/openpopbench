@@ -80,6 +80,12 @@ loss_func = nn.CrossEntropyLoss(reduction="sum", ignore_index=Constants.PAD).to(
 optimizer = ScheduledOptim(torch.optim.Adam(model.parameters(), betas=(0.9, 0.98), eps=1e-09), args.d_model, args.n_warmup_steps)
 log(f"model built: {user_size:,} users, {loader.cas_num:,} cascades; args {vars(args)}")
 
+if os.environ.get("LEAK_INPUTS"):   # training-side leakage test, step A (paper, Section 6.1)
+    sys.path.insert(0, os.path.join(os.environ.get("OPB_ROOT", "."), "benchmark_build", "leakage")); import leak_inputs
+    leak_inputs.check(export_dir=("dir", D), user_size=user_size, total_cascades=total_cascades, timestamps=timestamps,
+                      train=train, valid=valid, cas_num=loader.cas_num,
+                      args={k: str(v) for k, v in vars(args).items() if k not in ("gpu", "device", "model_path")})
+
 if os.environ.get("PROBE"):
     sys.path.insert(0, os.path.join(os.environ.get("OPB_ROOT", "."), "benchmark_build")); from probe_util import probe
     _it = {}

@@ -92,6 +92,16 @@ loss = ce.Cross_Entropy(args, dataset).to(args.device)
 splitter = u.Namespace({"tasker": tasker, "train": train_loader, "dev": [], "test": []})
 trainer = tr.Trainer(args, splitter=splitter, gcn=gcn, classifier=classifier, comp_loss=loss, dataset=dataset, num_classes=2)
 trainer.tr_step = 0                                    # set in the released Trainer.train(), which this loop replaces
+if os.environ.get("LEAK_INPUTS"):   # training-side leakage test, step A (paper, Section 6.1)
+    # Every training sample exactly as the loader yields it (history adjacency, node features, label edges and sampled
+    # negatives), plus the quantities the released tasker derives from the whole dataset.
+    sys.path.insert(0, os.path.join(os.environ.get("OPB_ROOT", "."), "benchmark_build", "leakage")); import leak_inputs
+    np.random.seed(SEED); torch.manual_seed(SEED); random.seed(SEED)
+    smp = leak_inputs.Acc() if not os.environ.get("LEAK_DUMP") else []
+    for i in range(len(train_split)): (smp.add if isinstance(smp, leak_inputs.Acc) else smp.append)(train_split[i])
+    leak_inputs.check(feats_per_node=int(tasker.feats_per_node), num_nodes=int(dataset.num_nodes), aggr=AGGR,
+                      last_train_label=int(last_train_label), n_train_samples=len(train_split), train_samples=smp,
+                      args={k: str(v) for k, v in vars(args).items() if k not in ("device",)})
 if os.environ.get("PROBE"):   # feasibility probe: released run_epoch on one training sample (one snapshot window) per step
     sys.path.insert(0, os.path.join(os.environ.get("OPB_ROOT", "."), "benchmark_build")); from probe_util import probe
     _it = [iter(train_loader)]

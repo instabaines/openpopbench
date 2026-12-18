@@ -93,6 +93,11 @@ assert corpus.n_items - 1 >= N, f"item table {corpus.n_items} smaller than the p
 model = PRL(args, corpus).to(args.device)
 data = {ph: PRL.Dataset(model, corpus, ph) for ph in ("train", "valid", "test")}
 for ph in data: data[ph].prepare()
+if os.environ.get("LEAK_INPUTS"):   # training-side leakage test, step A (paper, Section 6.1)
+    sys.path.insert(0, os.path.join(os.environ.get("OPB_ROOT", "."), "benchmark_build", "leakage")); import leak_inputs
+    leak_inputs.check(export_dir=("dir", D), n_items=int(corpus.n_items), n_users=int(getattr(corpus, "n_users", -1)),
+                      args={k: str(v) for k, v in vars(args).items() if k not in ("gpu", "device", "path", "log_file", "model_path")},
+                      init_model=dict(model.state_dict()))
 runner = BaseRunner(args)
 
 

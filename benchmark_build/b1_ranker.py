@@ -189,6 +189,28 @@ if MODE == "tune":
     log(f"tuning results: {json.dumps(res)}"); log(f"best {best}")
 else:
     cfg = json.load(open(sys.argv[6]))["best"]; rows = fl.event_row.values
+    if os.environ.get("LEAK_INPUTS"):
+        # Training-side leakage test, step A (paper, Section 6.1): fingerprint everything training and
+        # validation read -- the training rows of each seed, every training query's (target, candidate mask, features) in the
+        # order fit_full streams them, and every validation query's, as tune/evaluate stream them -- then exit.
+        # LEAK_CONTROL=1 is the pre-registered positive control (gate A0): popularity counted over all splits.
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "leakage")); import leak_inputs
+        popall = None
+        if os.environ.get("LEAK_CONTROL"):
+            popall = torch.from_numpy(np.bincount(st.ev["participant_id"].astype(np.int64), minlength=st.N).astype(np.float32)).to(dev)
+        def stream_digest(qrows, start_of):
+            acc = leak_inputs.Acc(); st.reset()
+            for j in qrows:
+                y, cand, X = st.query(j, start_of(j))
+                if popall is not None: X = X.clone(); X[:, 0] = popall
+                acc.add(int(y)); acc.add_gpu(cand); acc.add_gpu(X)
+            return acc
+        tr = {s: train_rows(st, s) for s in (1, 2, 3)}
+        allrows = np.unique(np.concatenate(list(tr.values())))
+        vrows = fl.event_row.values[fl.split.values == "val"]
+        leak_inputs.check(config=cfg, train_rows=tr, split_start=SPLIT_START,
+                          train_queries=stream_digest(allrows, lambda j: SPLIT_START[0]),
+                          val_rows=vrows, val_queries=stream_digest(vrows, lambda j: SPLIT_START[int(st.ev["split"][j])]))
     models = {s: get_model(st, cfg, s) for s in (1, 2, 3)}
     R = evaluate(st, models, rows)
     for s in models:

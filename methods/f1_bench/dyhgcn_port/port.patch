@@ -49,7 +49,7 @@
 
 --- a/dyhgcn_bench.py
 +++ b/dyhgcn_bench.py
-@@ -0,0 +1,114 @@
+@@ -0,0 +1,118 @@
 +"""B3: DyHGCN-S (released code, torch_geometric compat fix only; see COMPAT_CHANGES.md) on benchmark tables.
 +
 +    python dyhgcn_bench.py BENCH FLOORS.parquet OUTDIR DEVICE SEED [BUDGET_HOURS=8] [EPOCHS=50]
@@ -111,6 +111,10 @@
 +    model.train(); return s / n
 +
 +
++if os.environ.get("LEAK_INPUTS"):   # training-side leakage test, step A (paper, Section 6.1)
++    # Everything the loaders read is the exported folder D (train/validation cascades, pre-validation edges, vocabulary).
++    sys.path.insert(0, os.path.join(os.environ.get("OPB_ROOT", "."), "benchmark_build", "leakage")); import leak_inputs
++    leak_inputs.check(export_dir=("dir", D), user_size=train_data.user_size)
 +if os.environ.get("PROBE"):   # feasibility probe (probe_util.py): real training steps, then exit
 +    sys.path.insert(0, os.path.join(os.environ.get("OPB_ROOT", "."), "benchmark_build")); from probe_util import probe
 +    _it = {}
