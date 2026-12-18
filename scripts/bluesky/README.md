@@ -1,6 +1,6 @@
 # Rebuilding the Bluesky tiers
 
-The Bluesky tiers are built from the anonymized export of a full-network AT Protocol mirror by Balduf et al. (IMC 2024; https://bsky.leobalduf.com/datasets.html), snapshot of 14 April 2025. Until the export's authors confirm its redistribution terms, OpenPopBench v1.0 releases no Bluesky tables. It releases a rebuild package instead (Hugging Face dataset `Baines/openpopbench-bluesky`):
+The Bluesky tiers are built from the anonymized export of a full-network AT Protocol mirror by Balduf et al. (IMC 2024; https://bsky.leobalduf.com/datasets.html), snapshot of 14 April 2025. Until the export's authors confirm its redistribution terms, OpenPopBench v1.0 releases no Bluesky tables. It releases a rebuild package instead (Hugging Face dataset `OpenPopBench/openpopbench-bluesky`):
 - `bluesky_id_perm.parquet`, a permutation of integers that fixes account numbering;
 - `tier_S_members.parquet`, `tier_Mid_members.parquet`, `tier_M_members.parquet`, the accounts of each sampled tier, as account numbers of the full tier;
 - `SOURCE_SHA256.txt`, checksums of the three source files;

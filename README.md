@@ -10,7 +10,7 @@ OpenPopBench is a training and evaluation harness and a continuous benchmark for
 |---|---|
 | Paper | *OpenPopBench: A Benchmark for Diffusion Prediction in Open Populations* (KDD 2027 Datasets and Benchmarks, under review) |
 | Code | https://github.com/instabaines/openpopbench (MIT) |
-| Data | `Baines/openpopbench-bluesky` (gated, source-export terms), `Baines/openpopbench-telegram` (CC BY 4.0), `Baines/openpopbench-reddit` (rebuild files only) on Hugging Face |
+| Data | `OpenPopBench/openpopbench-bluesky` (rebuild files; full tables after source approval), `OpenPopBench/openpopbench-telegram` (CC BY 4.0), `OpenPopBench/openpopbench-reddit` (rebuild files) on Hugging Face |
 | Contact, takedown requests | raamure@ualr.edu |
 
 ## What the harness gives you

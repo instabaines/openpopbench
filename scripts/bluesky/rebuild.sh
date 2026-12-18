@@ -2,7 +2,7 @@
 # Rebuild the Bluesky tiers of OpenPopBench v1.0 from your copy of the source export, in the release layout.
 #   bash scripts/bluesky/rebuild.sh /path/to/export /path/to/openpopbench-bluesky OUT [GPU]
 # /path/to/export holds follows.parquet, posts.parquet and reposts.parquet of the Balduf et al. export (snapshot 2025-04-14).
-# /path/to/openpopbench-bluesky is the rebuild package (Hugging Face dataset Baines/openpopbench-bluesky).
+# /path/to/openpopbench-bluesky is the rebuild package (Hugging Face dataset OpenPopBench/openpopbench-bluesky).
 # Then: export OPB_DATA=OUT/release
 # Needs about 400 GB of RAM, 300 GB of disk and one GPU; several hours on 64 cores. See scripts/bluesky/README.md.
 set -euo pipefail
