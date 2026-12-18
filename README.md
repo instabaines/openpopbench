@@ -41,7 +41,7 @@ opb tiers                           # tiers and where their files are
 opb methods                         # registered methods
 ```
 
-Data: download a dataset from Hugging Face and point the harness at it with `export OPB_DATA=/path/to/openpopbench-v1.0`. The Bluesky dataset needs you to accept its access agreement first. Reddit is rebuilt locally from the public source with `scripts/reddit/` (see the dataset card), because Reddit's terms do not permit redistribution.
+Data: download a dataset from Hugging Face and point the harness at it with `export OPB_DATA=/path/to/openpopbench-v1.0`. Bluesky and Reddit are rebuilt locally from their sources with `scripts/bluesky/` and `scripts/reddit/` (see the dataset cards), because their tables are not redistributed. Telegram is downloaded as tables.
 
 Each published method needs its own environment, because its released code pins old library versions. `bash environments/setup_envs.sh` creates them with the exact versions used for the paper (see `environments/README.md`). `bash scripts/setup_methods.sh` then fetches each method's released code at its pinned commit and applies our adapter and patch from `methods/`.
 

@@ -21,7 +21,7 @@ Format: Gebru et al., *Datasheets for Datasets* (CACM 2021). Numbers from the pa
 - **Sampling.** L is every reposted post whose creation time falls in the split windows, from a full-network snapshot. S, Mid and M are Forest Fire samples of L, each drawn separately (S is not nested in Mid). S and M were drawn by an earlier version of the sampler, so the released tables, not the sampler, are their reference (`tiers.json` in the Hugging Face dataset). The sampler's burning probability was chosen on validation data by pre-registered rules (paper, Appendix A). Sampled tiers keep fewer network neighbours than L (paper, Appendix F).
 - **Labels.** The tasks' targets are derived from the event stream: the next participant, whether that participant is a newcomer (first seen after the training window), and the gap to the next event. Query files list the evaluated events: 20,000 per slice and split, plus a 2,000-query subsample for pairwise methods.
 - **Missing information.** Posts that were never reposted are absent. Some follow edges have no plausible creation time; their `t_created` is null (267 of 922M edges in L). Accounts deleted before the snapshot are absent from the source.
-- **Confidentiality and sensitive content.** The tables contain no text, media, profile fields, handles, DIDs or record keys. Accounts are integers that we assigned over the source export's own random integers (`did_id`); only the source authors hold the key to DIDs. Exact timestamps are kept because every task depends on event order. Timestamps carry a residual re-identification risk, which the access agreement addresses.
+- **Confidentiality and sensitive content.** The tables contain no text, media, profile fields, handles, DIDs or record keys. Accounts are integers that we assigned over the source export's own random integers (`did_id`); only the source authors hold the key to DIDs. Exact timestamps are kept because every task depends on event order. Timestamps carry a residual re-identification risk. The tables are therefore not hosted; each user rebuilds them from their own copy of the source export.
 - **Relation to people.** Accounts are mostly individual people. No demographic or other attribute is included or inferred.
 
 ## Collection process
@@ -61,14 +61,14 @@ Format: Gebru et al., *Datasheets for Datasets* (CACM 2021). Numbers from the pa
 
 ## Distribution
 
-- **v1.0: rebuild package (no tables).** Until the export's authors confirm its redistribution terms, no Bluesky tables are hosted. A Hugging Face dataset (with a DOI) holds:
+- **Rebuild package (no tables).** As for Reddit, no Bluesky tables are hosted or redistributed. A Hugging Face dataset (with a DOI) holds:
   - a permutation of integers that fixes account numbering (`bluesky_id_perm.parquet`);
   - the accounts of each sampled tier (`tier_{S,Mid,M}_members.parquet`);
   - checksums of the three source files and content hashes of every table and query file;
   - `tiers.json`.
 
   With a copy of the source export, `scripts/bluesky/rebuild.sh` in the code repository rebuilds the exact tables, query files and Task 2 flags.
-- **Later: hosted tables.** Once the terms are confirmed, the tables will be hosted with gated download: a click-through agreement with automatic approval that permits research use only and prohibits re-identification and linkage to the live network.
+- **Use.** Do not redistribute the rebuilt tables or any subset that contains account-level, post-level or follow-level records. Point others to the source export and this package instead.
 - **Terms.** The terms of the source export, which ask users to cite Balduf et al. (IMC 2024). Cite the OpenPopBench paper as well.
 
 ## Maintenance
