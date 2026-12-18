@@ -107,9 +107,23 @@ if os.environ.get("LEAK_INPUTS"):   # training-side leakage test, step A (paper,
                       init_model=dict(model.state_dict()))
 best, hist, t0 = 0.0, [], time.time()
 SCORE_ONLY = os.environ.get("SCORE_ONLY") == "1"   # change (4), 2026-10-30: score the saved best checkpoint, no training
-for epoch in range(0 if SCORE_ONLY else params["num_epochs"]):
+# ---- change (6), 2026-12-01: resumable runs for low-priority (preemptible) jobs. Active only with OPB_CKPT set
+# (benchmark_build/preempt.py); unset, nothing below changes the run. Training saves after every epoch (about 40 minutes on
+# Reddit M; the training tables are reset from their copies at each epoch start): model, Adam state, best validation MRR,
+# history, trained hours and RNG states. A stop request during an epoch exits at once and the run resumes from the last
+# epoch end. Scoring saves the streamed adjacency table, its stream position and the ranks so far at query boundaries.
+sys.path.insert(0, os.path.join(os.environ.get("OPB_ROOT", "."), "benchmark_build")); import preempt  # noqa: E402
+RES = preempt.load(); e0 = 0
+if RES is not None:
+    best, hist = RES["best"], list(RES["hist"])
+    if RES.get("trained"): SCORE_ONLY = True; TRAIN_HOURS_RES = RES["train_hours"]
+    else:
+        model.load_state_dict(RES["model"]); opt.load_state_dict(RES["opt"]); t0 = time.time() - RES["elapsed"]
+        e0 = RES["epoch"]; preempt.set_rng(RES["rng_now"]); log(f"resumed at epoch {e0}, {RES['elapsed'] / 3600:.2f} h trained")
+for epoch in range(0 if SCORE_ONLY else e0, 0 if SCORE_ONLY else params["num_epochs"]):
     s_tr[:], d_tr[:], t_tr[:], a_tr[:] = s_tr_c, d_tr_c, t_tr_c, a_tr_c; losses = []
     for i in range(s_tr.size(1)):
+        if preempt.stop_requested(): preempt.exit_preempted(f"epoch {epoch}, batch {i:,} (resume from the last epoch end)")
         src_i, dst_i, ts_i = get_batch(s_tr, d_tr, t_tr, i)
         neg = torch.randint(min_dst_idx, max_dst_idx, (src_i.size(0), 1), device=dev)
         x, y = get_x_y(a_tr, src_i, dst_i, torch.hstack([dst_i, neg]), params["num_latest"], params["big_hood"])
@@ -125,8 +139,15 @@ for epoch in range(0 if SCORE_ONLY else params["num_epochs"]):
     hist.append(dict(epoch=epoch, train_loss=float(np.mean(losses)), val_mrr=mrr, train_hours=(time.time() - t0) / 3600)); log(f"epoch {hist[-1]}")
     if mrr > best: best = mrr; torch.save(model.state_dict(), ck)
     if (time.time() - t0) / 3600 > BUDGET: break
-train_hours = float(os.environ.get("TRAIN_HOURS", "nan")) if SCORE_ONLY else (time.time() - t0) / 3600
-if SCORE_ONLY: hist = json.load(open(f"{OUT}/hyperevent_seed{SEED}.json")).get("hist", []) + [dict(phase="score_only")]
+    if preempt.on:                                                       # change (6): epoch end
+        preempt.save(dict(epoch=epoch + 1, model=model.state_dict(), opt=opt.state_dict(), best=best, hist=list(hist),
+                          elapsed=time.time() - t0, rng_now=preempt.rng_state()))
+        if preempt.stop_requested(): preempt.exit_preempted(f"after epoch {epoch}")
+if RES is not None and RES.get("trained"): train_hours = TRAIN_HOURS_RES
+else:
+    train_hours = float(os.environ.get("TRAIN_HOURS", "nan")) if SCORE_ONLY else (time.time() - t0) / 3600
+    if SCORE_ONLY: hist = json.load(open(f"{OUT}/hyperevent_seed{SEED}.json")).get("hist", []) + [dict(phase="score_only")]
+    if preempt.on: preempt.save(dict(trained=True, phase="trained", train_hours=train_hours, best=best, hist=list(hist)))
 del s_tr, d_tr, t_tr, a_tr, s_va, d_va, t_va, a_va; torch.cuda.empty_cache()
 model.load_state_dict(torch.load(ck)); model.eval()
 # change (5), 2026-10-30: rank by the classifier logit (released head minus its final Sigmoid). Same order; float32
@@ -155,9 +176,17 @@ def advance(stop):
 advance(first_val)
 assert np.array_equal(A, a_va_c[0].numpy()), "streamed adjacency table differs from the released snapshot"
 log("streamed adjacency table equals the released validation snapshot")
-tie_stats = []
+tie_stats = []; k0 = 0
+if RES is not None and RES.get("phase") == "score":                    # change (6): resume scoring
+    A[:] = RES["A"]; ptr, k0, Rk, nc = RES["ptr"], RES["k"], RES["Rk"], RES["nc"]; t1 = time.time() - RES["score_elapsed"]
+    log(f"resumed scoring at query {k0:,} of {len(rows):,}")
 with torch.no_grad():
     for k, r in enumerate(rows):
+        if k < k0: continue
+        if preempt.due():                                               # change (6): query boundary
+            preempt.save(dict(trained=True, phase="score", train_hours=train_hours, best=best, hist=list(hist), A=A, ptr=ptr, k=k,
+                              Rk=Rk, nc=nc, score_elapsed=time.time() - t1))
+            if preempt.stop_requested(): preempt.exit_preempted(f"scoring, query {k:,}")
         advance(int(r)); At = torch.from_numpy(A).to(dev)[None]
         c = int(ev["cascade_id"][r]); y = int(ev["participant_id"][r]); tq = int(ev["t"][r]); s_node = N + c
         g = prefix.get_group(c); earlier = g.p.values[g.r.values < r]

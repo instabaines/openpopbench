@@ -10,3 +10,10 @@
    - **Validation:** the released one-vs-many MRR with 20 uniform negatives, on 5,000 evenly spaced validation edges. Every validation edge still updates memory and neighbours.
    - **Edge ids:** the run asserts that train edges form a prefix of the stream, so the neighbour loader's insertion ids equal global edge ids.
    - **Scoring:** the released `test()` path, for every candidate, on the 10% query subsample (paper, Section 3.4).
+
+- **Resumable training for low-priority runs (2026-12-01).** Active only when `OPB_CKPT` is set (`benchmark_build/preempt.py`). Unset, nothing changes.
+  - **What it saves:** every epoch starts from a fresh memory and an empty neighbour graph, so an epoch end is a complete save point. A save holds the memory, GNN and predictor weights, the Adam state, the early-stopping state, the history, the trained hours and the RNG states. A stop request during an epoch or during scoring exits with code 75. A state with `trained=True` is written after training, so a later restart only scores.
+  - **Optimizer state by parameter name:** the released code builds the optimizer from a Python `set` of parameters, whose order changes between processes. A saved Adam state therefore lined up with the wrong parameters after a restart (size mismatch). It is now saved and restored by parameter name. Adam's arithmetic does not depend on the order, so v1.0 results are unaffected.
+  - **Trained-state restart:** the released memory module builds its message store in `__init__` on the CPU, and only a training epoch rebuilds it on the GPU. A restart that skips training now calls `reset_state()` first.
+  - **Tests (Reddit S, sub10 queries):** with a 0.06 h budget, one run was stopped during scoring and restarted in the trained state. With a 0.2 h budget, a run was stopped after epoch 2, resumed at epoch 3 and trained to epoch 9. All stops and resumes worked.
+  - **TNCN is not run-to-run deterministic on the GPU.** Two runs that were never stopped differ in their first-epoch loss (1.1091 and 1.1118). The tests therefore check the mechanics, not bit equality.

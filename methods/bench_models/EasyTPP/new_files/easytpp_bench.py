@@ -161,15 +161,117 @@ def run_one_epoch(self, data_loader, phase):
 
 
 TPPRunner.run_one_epoch = run_one_epoch
+
+# ---- change (11), 2026-12-01: resumable training for low-priority (preemptible) runs. Active only with OPB_CKPT set
+# (benchmark_build/preempt.py); unset, nothing below changes the run. The epoch loop is TPPRunner._train_model as
+# released, plus: state saves at batch boundaries (model, optimiser, best-so-far tracker, budget used, shuffle order,
+# batch position, RNG) and a resume that replays the epoch's shuffle order and skips the batches already trained.
+sys.path.insert(0, os.path.join(os.environ.get("OPB_ROOT", "."), "benchmark_build")); import preempt  # noqa: E402
+RES = preempt.load()
+if preempt.on:
+    from easy_tpp.utils import logger  # noqa: E402
+    _acc = {"loss": 0.0, "n": 0}        # this train epoch's running loss sums, carried across resumes
+    _orig_rb = runner.model_wrapper.run_batch
+
+    def _run_batch(batch, phase):
+        out = _orig_rb(batch, phase=phase)
+        if phase == RunnerPhase.TRAIN:
+            _acc["loss"] += float(out[0]); _acc["n"] += int(out[1])
+            if os.environ.get("OPB_CKPT_TRACE"): open(os.environ["OPB_CKPT_TRACE"], "a").write(f"{float(out[0])!r} {int(out[1])}\n")   # resume test only
+        return out
+    runner.model_wrapper.run_batch = _run_batch
+
+    def _save(**kw):
+        preempt.save(dict(kw, model=model.state_dict(), opt=runner.model_wrapper.opt.state_dict(),
+                          best=dict(runner.metrics_tracker.current_best), episode_best=runner.metrics_tracker.episode_best,
+                          hist=list(hist), final_val=final_val[0], elapsed=time.time() - t0, acc=dict(_acc), rng_now=preempt.rng_state(),
+                          saved_model_dir=runner.runner_config.base_config.specs["saved_model_dir"], trained=False))
+
+    class Resumable:
+        """The training loader of one epoch: saves at batch boundaries; on resume replays the shuffle order and skips."""
+        def __init__(self, dl, epoch, st): self.dl, self.epoch, self.st = dl, epoch, st
+        def __len__(self): return len(self.dl)
+        def __getattr__(self, k): return getattr(self.dl, k)
+
+        def __iter__(self):
+            global t0
+            st, k = self.st, 0
+            if st is not None and st["batch"] > 0:
+                ts = time.time(); rng_epoch = st["rng_epoch"]; preempt.set_rng(rng_epoch); it = iter(self.dl)
+                # 2026-12-02: advance only the index sampler (the shuffle order is drawn there), so skipped batches are
+                # neither read nor collated; the collator and dataset draw no random numbers, so the batches after the
+                # skip are those of the full replay. Was next(it) per batch: hours at Bluesky M, with no stop check.
+                assert it._sampler_iter is not None and self.dl.num_workers == 0
+                for j in range(st["batch"]):
+                    next(it._sampler_iter)
+                    if j % 100_000 == 0 and preempt.stop_requested(): preempt.exit_preempted(f"epoch {self.epoch}, skipping to batch {st['batch']:,}")
+                it._num_yielded += st["batch"]
+                k = st["batch"]; preempt.set_rng(st["rng_now"]); t0 += time.time() - ts     # the skip is not training time
+                log(f"resumed epoch {self.epoch} at batch {k:,} of {len(self.dl):,} (skip {time.time() - ts:.0f} s)")
+            else:
+                rng_epoch = preempt.rng_state(); it = iter(self.dl)
+            for b in it:
+                if preempt.due():
+                    _save(epoch=self.epoch, batch=k, train_done=False, rng_epoch=rng_epoch)
+                    if preempt.stop_requested(): preempt.exit_preempted(f"epoch {self.epoch}, batch {k:,}")
+                yield b; k += 1
+
+    class Stoppable:
+        """Validation/test loader: on a stop request, exit (the run resumes from the end-of-training save of this epoch)."""
+        def __init__(self, dl): self.dl = dl
+        def __len__(self): return len(self.dl)
+        def __getattr__(self, k): return getattr(self.dl, k)
+
+        def __iter__(self):
+            for b in self.dl:
+                if preempt.stop_requested(): preempt.exit_preempted("during validation")
+                yield b
+
+    def _train_model(self, train_loader, valid_loader, **kwargs):
+        test_loader = kwargs.get("test_loader"); st = RES; e0 = 0
+        if st is not None:
+            model.load_state_dict(st["model"]); self.model_wrapper.opt.load_state_dict(st["opt"])
+            self.metrics_tracker.current_best.update(st["best"]); self.metrics_tracker.episode_best = st["episode_best"]
+            e0 = st["epoch"]; preempt.set_rng(st["rng_now"])
+        for i in range(e0, self.runner_config.trainer_config.max_epoch):
+            here = st if (st is not None and i == e0) else None
+            if here is None or not here["train_done"]:
+                _acc.update(here["acc"] if here is not None and here["batch"] > 0 else {"loss": 0.0, "n": 0}); nh = len(hist)
+                train_metrics = self.run_one_epoch(Resumable(train_loader, i, here), RunnerPhase.TRAIN)
+                if _acc["n"] and len(hist) > nh:      # the epoch's loss over all its batches, across resumes
+                    train_metrics.update(loglike=-_acc["loss"] / _acc["n"], num_events=_acc["n"]); hist[-1].update(loglike=train_metrics["loglike"], num_events=_acc["n"])
+                logger.info(f"[ Epoch {i} (train) ]: train {train_metrics}")
+                self.model_wrapper.write_summary(i, train_metrics, RunnerPhase.TRAIN)
+                _save(epoch=i, batch=len(train_loader), train_done=True, rng_epoch=None)
+            if i % self.runner_config.trainer_config.valid_freq == 0:       # released validation block
+                valid_metrics = self.run_one_epoch(Stoppable(valid_loader), RunnerPhase.VALIDATE)
+                self.model_wrapper.write_summary(i, valid_metrics, RunnerPhase.VALIDATE)
+                logger.info(f"[ Epoch {i} (valid) ]:  valid {valid_metrics}")
+                updated = self.metrics_tracker.update_best("loglike", valid_metrics["loglike"], i)
+                if updated: self.model_wrapper.save(self.runner_config.base_config.specs["saved_model_dir"])
+                if test_loader is not None: self.run_one_epoch(Stoppable(test_loader), RunnerPhase.VALIDATE)
+                logger.critical(f"current best loglike on valid set is {self.metrics_tracker.current_best['loglike']:.4f} "
+                                f"(updated at epoch-{self.metrics_tracker.episode_best})")
+            _save(epoch=i + 1, batch=0, train_done=False, rng_epoch=None)
+        self.model_wrapper.close_summary()
+
+    TPPRunner._train_model = _train_model
+    if RES is not None and not RES.get("trained"):
+        hist[:] = RES["hist"]; final_val[0] = RES["final_val"]; t0 = time.time() - RES["elapsed"]
+        runner.runner_config.base_config.specs["saved_model_dir"] = RES["saved_model_dir"]   # keep the best model saved so far
+
 if os.environ.get("SCORE_ONLY"):   # change (7), 2026-10-27: score a saved best checkpoint (training already completed; scoring had failed)
     ckpt = os.environ["SCORE_ONLY"]; train_hours = float(os.environ.get("TRAIN_HOURS", "nan"))
     _old = f"{OUT}/{M.lower()}_seed{SEED}.json"   # keep the training history of the run being re-scored (2026-10-30)
     if os.path.exists(_old): hist.extend(h for h in json.load(open(_old)).get("hist", []))
     hist.append(dict(phase="score_only", ckpt=ckpt))
+elif RES is not None and RES.get("trained"):     # change (11): training finished before a preemption; score its best model
+    hist[:] = RES["hist"]; train_hours = RES["train_hours"]; ckpt = RES["saved_model_dir"]
 else:
     runner.run()
     train_hours = (time.time() - t0) / 3600
     ckpt = runner.runner_config.base_config.specs["saved_model_dir"]
+    if preempt.on: preempt.save(dict(trained=True, train_hours=train_hours, saved_model_dir=ckpt, hist=list(hist)))
 model.load_state_dict(torch.load(ckpt, map_location=dev)); model.eval()
 scale = float(runner._data_loader.time_scale) if getattr(runner._data_loader, "time_scale", None) else 1.0
 log(f"trained {train_hours:.2f} h; best checkpoint {ckpt}; time scale {scale:.3f} s")

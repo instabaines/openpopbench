@@ -74,7 +74,7 @@ def cmd_collect(a):
         json.dump(dict(name=m["name"], family=m["family"], code="https://github.com/instabaines/openpopbench",
                        queries=m["queries"], heuristic_inputs=m["heuristic_inputs"],
                        training="OpenPopBench v1.0 protocol: released hyperparameters, validation checkpoint selection, "
-                                "8 GPU-h per seed on comparison tiers, 24 GPU-h on scale tiers", track="verified"),
+                                "8 GPU-h per seed on comparison tiers, 24 GPU-h per seed on scale tiers", track="verified"),
                   open(meta_p, "w"), indent=1)
     print(f"collected seeds {seeds} into {dst}")
 

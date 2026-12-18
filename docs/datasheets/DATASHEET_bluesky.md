@@ -17,7 +17,7 @@ Format: Gebru et al., *Datasheets for Datasets* (CACM 2021). Numbers from the pa
   - `participants`: first-seen time.
 
   A cascade is a post that was reposted; an event is the first repost of that post by an account within 72 hours of its creation.
-- **Size.** The full tier (L) has 13,725,475 candidate accounts, 16.1M cascades, 132.9M events and 922M edges. Three sampled tiers have 50,000 accounts (S), 150,001 (Mid) and 500,004 (M).
+- **Size.** The full tier (L) has 13,725,475 candidate accounts, 16.1M cascades, 132.9M events and 922M edges. Three sampled tiers have 50,000 accounts (S), 150,001 (Mid) and 500,001 (M).
 - **Sampling.** L is every reposted post whose creation time falls in the split windows, from a full-network snapshot. S, Mid and M are Forest Fire samples of L, each drawn separately (S is not nested in Mid). S and M were drawn by an earlier version of the sampler, so the released tables, not the sampler, are their reference (`tiers.json` in the Hugging Face dataset). The sampler's burning probability was chosen on validation data by pre-registered rules (paper, Appendix A). Sampled tiers keep fewer network neighbours than L (paper, Appendix F).
 - **Labels.** The tasks' targets are derived from the event stream: the next participant, whether that participant is a newcomer (first seen after the training window), and the gap to the next event. Query files list the evaluated events: 20,000 per slice and split, plus a 2,000-query subsample for pairwise methods.
 - **Missing information.** Posts that were never reposted are absent. Some follow edges have no plausible creation time; their `t_created` is null (267 of 922M edges in L). Accounts deleted before the snapshot are absent from the source.
@@ -56,7 +56,7 @@ Format: Gebru et al., *Datasheets for Datasets* (CACM 2021). Numbers from the pa
   The tasks are aggregate prediction tasks.
 - **Known limits.**
   - The window is about six weeks in early 2025.
-  - Sampled tiers are biased toward denser parts of the network, so rankings on S transfer to larger tiers with τ = 0.52–0.78 on all events.
+  - Sampled tiers are biased toward denser parts of the network, so rankings on S transfer to larger tiers with τ = 0.64–0.78 on all events.
   - Results are tied to v1.0.
 
 ## Distribution

@@ -65,6 +65,48 @@ from utils import utils  # noqa: E402
 from utils.constants import ITEM_SEQ, ITEM_SEQ_LEN, ITEM_ID, MAX_ITEM_SEQ_LEN  # noqa: E402
 import main as M  # noqa: E402
 
+# ---- change (5), 2026-12-03: progressive-learning loss one reasoning step at a time (memory only). Active only with
+# CHUNKED_PL=1; unset, the released PRL.loss runs. The released loss builds the logits of every reasoning step over every
+# item at once ([B, T, N], plus a scaled copy and the softmax kept for backward); on Bluesky M at p_f 0.35 one batch of
+# epoch 2 needed 7.6 GiB more than the 44 GiB A40 had. Here each step's cross-entropy is summed under gradient
+# checkpointing (its logits are recomputed in backward), then divided by the count of non-ignored rows, which is what the
+# released mean over the B*T rows is. Same loss and gradients up to float summation order. Everything else is copied
+# from the released PRL.loss unchanged.
+if os.environ.get("CHUNKED_PL") == "1":
+    import torch.nn.functional as F
+    from torch.utils.checkpoint import checkpoint
+
+    def _pl_step(th, emb, lab, scale, ign):
+        return F.cross_entropy(torch.matmul(th, emb.transpose(0, 1)) / scale, lab, ignore_index=ign, reduction="sum")
+
+    def _loss_chunked(self, out_dict):
+        batch_size = len(out_dict[ITEM_ID])
+        logits = out_dict["prediction"]
+        labels = out_dict[ITEM_ID]
+        repeat_times = out_dict["model_output"].shape[0] // len(labels)
+        loss = self.loss_fct(logits, labels)
+        test_item_embs = out_dict["test_item_embs"]  # (N, D)
+        # progressive learning loss, one step at a time
+        thinking_embs = out_dict["model_output"][:, :-1, :]  # (B, T, D)
+        T = thinking_embs.shape[1]
+        temp_scales = self.temperature * (self.temp_scale ** torch.arange(T, 0, -1).to(logits.device))
+        th = thinking_embs[:batch_size]
+        pl_sum = sum(checkpoint(_pl_step, th[:, t], test_item_embs, labels, temp_scales[t], self.loss_fct.ignore_index, use_reentrant=False)
+                     for t in range(T))
+        pl_loss = pl_sum / ((labels != self.loss_fct.ignore_index).sum() * T)
+        # thinking contrastive loss (released, with the BENCH fix for the undefined cl_loss)
+        cl_loss = 0.0
+        if repeat_times > 1 and self.cl_weight > 0:
+            view1_embs = out_dict["model_output"][:batch_size, 1:, :]
+            view2_embs = out_dict["model_output"][batch_size:, 1:, :]
+            T = view1_embs.shape[1]
+            similarity_matrix = torch.einsum("btd,ktd->btk", view2_embs, view1_embs) / self.temperature
+            labels = torch.arange(similarity_matrix.shape[0]).to(view1_embs.device)
+            cl_loss = self.loss_fct(similarity_matrix.permute(0, 2, 1), labels.unsqueeze(1).expand(-1, T))
+        return loss + self.pl_weight * pl_loss + self.cl_weight * cl_loss
+
+    PRL.loss = _loss_chunked
+
 parser = PRL.parse_model_args(BaseRunner.parse_runner_args(BaseReader.parse_data_args(M.parse_global_args(argparse.ArgumentParser()))))
 args, _ = parser.parse_known_args(["--dataset", "bench", "--path", DP, "--random_seed", str(SEED), "--temperature", os.environ.get("TAU", "2.0"), "--temp_scale", os.environ.get("ALPHA", "1.0"),   # TAU/ALPHA: tuning check (2026-11-13); defaults = benchmark config
                                   
@@ -142,11 +184,101 @@ def fit(dataset, epoch=-1):
 
 
 runner.fit = fit
-if os.environ.get("SCORE_ONLY"):   # change (3), 2026-10-29: score the saved best checkpoint (training ended; our scoring step had failed)
+# ---- change (4), 2026-12-01: resumable training for low-priority (preemptible) runs. Active only with OPB_CKPT set
+# (benchmark_build/preempt.py); unset, runner.train below is the released loop. train_r is the released BaseRunner.train
+# (default test_epoch / check_epoch, which do nothing) and fit_r the released BaseRunner.fit, with saves at batch
+# boundaries and at epoch ends. On resume the epoch's shuffle order is replayed from the saved RNG state and the done
+# batches are skipped; then the RNG state at the stop point is restored, so the run continues as if never stopped.
+sys.path.insert(0, os.path.join(os.environ.get("OPB_ROOT", "."), "benchmark_build")); import preempt  # noqa: E402
+RES = preempt.load()
+if preempt.on:
+    import gc
+    import logging
+    from torch.utils.data import DataLoader
+    assert runner.test_epoch <= 0 and runner.check_epoch == 0, "train_r covers the default test_epoch / check_epoch only"
+    _cur = dict(epoch=0, main=[], valid=[])
+
+    def _save(**kw):
+        preempt.save(dict(_cur, **kw, model=model.state_dict(), opt=model.optimizer.state_dict(), elapsed=time.time() - t0,
+                          rng_now=preempt.rng_state()))
+
+    def fit_r(dataset, epoch, here):
+        global t0
+        if (time.time() - t0) / 3600 > BUDGET: return float("nan")              # change (1)
+        if model.optimizer is None: model.optimizer = runner._build_optimizer(model)
+        k, loss_lst = 0, []
+        if here is not None and here["batch"] > 0:
+            ts = time.time(); rng_epoch = here["rng_epoch"]; preempt.set_rng(rng_epoch)
+        else:
+            rng_epoch = preempt.rng_state()
+        dataset.actions_before_epoch(); model.train()
+        dl = DataLoader(dataset, batch_size=runner.batch_size, shuffle=True, num_workers=runner.num_workers,
+                        collate_fn=dataset.collate_batch, pin_memory=runner.pin_memory)
+        it = iter(dl)
+        if here is not None and here["batch"] > 0:
+            for _ in range(here["batch"]): next(it)
+            k, loss_lst = here["batch"], list(here["loss_lst"]); preempt.set_rng(here["rng_now"]); t0 += time.time() - ts   # the skip is not training time
+            log(f"resumed epoch {epoch} at batch {k:,} of {len(dl):,} (skip {time.time() - ts:.0f} s)")
+        for batch in it:
+            if preempt.due():
+                _save(batch=k, loss_lst=list(loss_lst), rng_epoch=rng_epoch)
+                if preempt.stop_requested(): preempt.exit_preempted(f"epoch {epoch}, batch {k:,}")
+            batch = utils.batch_to_gpu(batch, model.device)
+            model.optimizer.zero_grad()
+            out_dict = model(batch, epoch=epoch)
+            loss = model.loss(out_dict)
+            loss.backward()
+            if runner.clip_grad: torch.nn.utils.clip_grad_norm_(model.parameters(), runner.max_norm)
+            model.optimizer.step()
+            loss_lst.append(loss.detach().cpu().data.numpy()); k += 1
+            if os.environ.get("OPB_CKPT_TRACE"): open(os.environ["OPB_CKPT_TRACE"], "a").write(f"{epoch}\t{k}\t{loss_lst[-1]!r}\n")
+        return np.mean(loss_lst).item()
+
+    def train_r(data_dict):
+        global t0
+        st, e0 = RES, 0
+        if st is not None:
+            model.optimizer = runner._build_optimizer(model)
+            model.load_state_dict(st["model"]); model.optimizer.load_state_dict(st["opt"])
+            _cur.update(main=list(st["main"]), valid=list(st["valid"])); e0 = st["epoch"]; t0 = time.time() - st["elapsed"]
+            preempt.set_rng(st["rng_now"])
+            log(f"resumed at epoch {e0 + 1}, batch {st['batch']:,}, {st['elapsed'] / 3600:.2f} h trained")
+        main, valid = _cur["main"], _cur["valid"]
+        runner._check_time(start=True)
+        for epoch in range(e0, runner.epoch):
+            _cur["epoch"] = epoch
+            here = st if (st is not None and epoch == e0) else None
+            runner._check_time(); gc.collect(); torch.cuda.empty_cache()
+            loss = fit_r(data_dict["train"], epoch + 1, here)
+            if np.isnan(loss):
+                logging.info("Loss is Nan. Stop training at %d." % (epoch + 1)); break
+            training_time = runner._check_time()
+            valid_result = runner.evaluate(data_dict["valid"], [runner.main_topk], runner.metrics)
+            valid.append(valid_result); main.append(valid_result[runner.main_metric])
+            logging_str = "Epoch {:<5} loss={:<.4f} [{:<3.1f} s]	valid=({})".format(epoch + 1, loss, training_time, utils.format_metric(valid_result))
+            testing_time = runner._check_time()
+            logging_str += " [{:<.1f} s]".format(testing_time)
+            if max(main) == main[-1] or (hasattr(model, "stage") and model.stage == 1):
+                model.save_model(); logging_str += " *"
+            logging.info(logging_str)
+            if runner.early_stop > 0 and runner.eval_termination(main):
+                logging.info("Early stop at %d based on valid result." % (epoch + 1)); break
+            if preempt.due():                                                     # epoch end: resume at the next epoch
+                _cur["epoch"] = epoch + 1; _save(batch=0, loss_lst=[], rng_epoch=None)
+                if preempt.stop_requested(): preempt.exit_preempted(f"after epoch {epoch + 1}")
+        best_epoch = main.index(max(main))
+        logging.info(os.linesep + "Best Iter(valid)={:>5}\t valid=({}) [{:<.1f} s] ".format(best_epoch + 1, utils.format_metric(valid[best_epoch]), runner.time[1] - runner.time[0]))
+        model.load_model()
+
+    runner.train = train_r
+if RES is not None and RES.get("trained"):          # change (4): training finished before a preemption; score its best model
+    train_hours = RES["train_hours"]
+elif os.environ.get("SCORE_ONLY"):   # change (3), 2026-10-29: score the saved best checkpoint (training ended; our scoring step had failed)
     train_hours = float(os.environ.get("TRAIN_HOURS", "nan"))
 else:
     runner.train(data)                                   # released: trains, validates (NDCG@20), saves best, reloads it
     train_hours = (time.time() - t0) / 3600
+    if preempt.on: preempt.save(dict(trained=True, train_hours=train_hours))           # change (4)
 model.load_model(); model.eval()
 
 fl = pd.read_parquet(FL).sort_values("event_row").reset_index(drop=True)

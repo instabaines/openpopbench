@@ -208,6 +208,7 @@ def score_all(rows):
     model['memory'].reset_state(); neighbor_loader.reset_state(); ptr = 0
     Rk = np.zeros(len(rows)); nc = np.zeros(len(rows))
     for k, r in enumerate(rows):
+        if preempt.stop_requested(): preempt.exit_preempted("during scoring")     # change 2026-12-01; a restart scores again
         r = int(r)
         while ptr < r:
             b = min(ptr + BATCH_SIZE, r)
@@ -227,7 +228,53 @@ def score_all(rows):
 
 early_stopper = EarlyStopMonitor(save_model_dir=f"{OUT}/tncn_ckpt/", save_model_id=f"tncn_seed{SEED}", tolerance=TOLERANCE, patience=PATIENCE)
 hist, t0 = [], time.time()
-for epoch in (range(1, NUM_EPOCH + 1) if not os.environ.get("DEBUG_NEG") else []):     # DEBUG_NEG: diagnostic on the saved checkpoint
+# ---- change 2026-12-01: resumable training for low-priority (preemptible) jobs. Active only with OPB_CKPT set
+# (benchmark_build/preempt.py); unset, nothing below changes the run. train() starts every epoch from a fresh memory and an
+# empty neighbour graph, so an epoch end is a complete save point (about 45 minutes on Reddit M): memory, GNN and
+# predictor states, Adam state, early-stopping state, history, trained hours and RNG states. A stop request during an
+# epoch exits at once (resume from the last epoch end); during scoring (about 1.4 h) it exits and a restart scores again.
+sys.path.insert(0, os.path.join(os.environ.get("OPB_ROOT", "."), "benchmark_build")); import preempt  # noqa: E402
+RES = preempt.load(); e0 = 1; skip_train = False
+# The released optimizer takes set(...) of the parameters, whose order differs between processes, so its state is saved
+# and restored by parameter name, not by position.
+_pname = {}
+for k_, m_ in model.items():
+    for n_, p_ in m_.named_parameters(): _pname.setdefault(id(p_), f"{k_}.{n_}")
+
+
+def _opt_save():
+    return dict(state={_pname[id(p_)]: optimizer.state[p_] for g_ in optimizer.param_groups for p_ in g_["params"] if p_ in optimizer.state},
+                groups=[{k_: v_ for k_, v_ in g_.items() if k_ != "params"} for g_ in optimizer.param_groups])
+
+
+def _opt_load(d):
+    assert len(d["groups"]) == len(optimizer.param_groups) == 1
+    optimizer.param_groups[0].update(d["groups"][0])
+    for p_ in optimizer.param_groups[0]["params"]:
+        st_ = d["state"].get(_pname[id(p_)])
+        if st_ is not None: optimizer.state[p_] = {k_: (v_.to(p_.device) if torch.is_tensor(v_) and v_.dim() else v_) for k_, v_ in st_.items()}
+
+
+if preempt.on:
+    class _Stoppable:
+        def __init__(self, dl): self.dl = dl
+        def __len__(self): return len(self.dl)
+        def __getattr__(self, k): return getattr(self.dl, k)
+        def __iter__(self):
+            for b in self.dl:
+                if preempt.stop_requested(): preempt.exit_preempted("during an epoch (resume from the last epoch end)")
+                yield b
+    train_loader = _Stoppable(train_loader)
+if RES is not None:
+    hist = list(RES["hist"])
+    if RES.get("trained"):   # the released message store is built in __init__ on the CPU and first moved by train(); rebuild it on the GPU
+        skip_train = True; train_hours_res = RES["train_hours"]; model['memory'].reset_state()
+    else:
+        for k_, m_ in model.items(): m_.load_state_dict(RES["model"][k_])
+        _opt_load(RES["opt"]); t0 = time.time() - RES["elapsed"]; e0 = RES["epoch"]
+        early_stopper.counter, early_stopper.best_sofar, early_stopper.best_epoch, early_stopper.epoch_idx = RES["es"]
+        preempt.set_rng(RES["rng_now"]); log(f"resumed at epoch {e0}, {RES['elapsed'] / 3600:.2f} h trained")
+for epoch in (range(e0, NUM_EPOCH + 1) if not (os.environ.get("DEBUG_NEG") or skip_train) else []):     # DEBUG_NEG: diagnostic on the saved checkpoint
     loss = train()
     if os.environ.get("EVAL_PROBE"):
         te = np.flatnonzero(fl.split.values == "test"); sel = np.sort(fl.event_row.values[te[np.linspace(0, len(te) - 1, 200).astype(int)]])
@@ -238,7 +285,15 @@ for epoch in (range(1, NUM_EPOCH + 1) if not os.environ.get("DEBUG_NEG") else []
         json.dump(res, open(os.environ["EVAL_PROBE"], "w"), indent=1); log(f"[probe] {res}"); sys.exit(0)
     mrr = validate(); hist.append(dict(epoch=epoch, loss=loss, val_mrr=mrr, train_hours=(time.time() - t0) / 3600)); log(f"epoch {hist[-1]}")
     if early_stopper.step_check(mrr, model) or (time.time() - t0) / 3600 > BUDGET: break
-train_hours = (time.time() - t0) / 3600
+    if preempt.on:                                                     # change 2026-12-01: epoch end
+        preempt.save(dict(epoch=epoch + 1, model={k_: m_.state_dict() for k_, m_ in model.items()}, opt=_opt_save(),
+                          es=(early_stopper.counter, early_stopper.best_sofar, early_stopper.best_epoch, early_stopper.epoch_idx),
+                          hist=list(hist), elapsed=time.time() - t0, rng_now=preempt.rng_state()))
+        if preempt.stop_requested(): preempt.exit_preempted(f"after epoch {epoch}")
+if skip_train: train_hours = train_hours_res
+else:
+    train_hours = (time.time() - t0) / 3600
+    if preempt.on: preempt.save(dict(trained=True, train_hours=train_hours, hist=list(hist)))
 early_stopper.load_checkpoint(model)
 if os.environ.get("DEBUG_NEG"):
     # G-sanity diagnostic: at 300 test queries, rank of the target among (a) all candidates, (b) 20 uniform participants

@@ -75,6 +75,8 @@ import logging  # noqa: E402
 config["log_dir"] = f"{OUT}/fearec_ckpt_seed{SEED}"; os.makedirs(config["log_dir"], exist_ok=True)   # trainer saves model.pth here (released: the log folder)
 dataset = create_dataset(config)
 t_a = time.time(); train_data, valid_data, test_data = data_preparation(config, dataset); log(f"data preparation (incl. semantic augmentation) {time.time() - t_a:.0f} s")
+if os.environ.get("PREP_ONLY"):   # change (6): build the semantic-augmentation cache in data_path (CPU only) and stop
+    log("PREP_ONLY: cache written, exit"); sys.exit(0)
 model = get_model("FEARec")(config, train_data).to(config["device"]); dev = config["device"]
 tok = dataset.field2token_id["item_id"]
 iid = torch.tensor([tok[str(p)] for p in range(N)], dtype=torch.long, device=dev)
@@ -126,8 +128,90 @@ def valid_epoch(valid_data, show_progress=False):
 
 
 trainer._valid_epoch = valid_epoch
-trainer.fit(train_data, valid_data, saved=True, show_progress=False)
-train_hours = (time.time() - t0) / 3600
+# ---- change (6), 2026-12-01: resumable training for low-priority (preemptible) runs. Active only with OPB_CKPT set
+# (benchmark_build/preempt.py); unset, the released trainer.fit and _train_epoch run unchanged.
+# The released loader shuffles its preprocessed data in place every epoch, so the order of an epoch depends on all earlier
+# shuffles. The adapter tracks the cumulative permutation; on resume it restores the order at the start of the epoch,
+# replays that epoch's shuffle from the saved RNG state, moves the loader pointer past the batches already trained, and
+# restores the RNG state at the stop point. _train_epoch_r is the released Trainer._train_epoch with save points.
+sys.path.insert(0, os.path.join(os.environ.get("OPB_ROOT", "."), "benchmark_build")); import preempt  # noqa: E402
+RES = preempt.load(); callback = None
+if preempt.on:
+    from recbole.trainer.trainer import clip_grad_norm_  # noqa: E402
+    assert not train_data.real_time and train_data.config["SSL_AUG"] == "FEARec"
+    _pd = train_data.pre_processed_data; _cum = [torch.arange(train_data.pr_end)]; _here = [None]; _shuf = train_data._shuffle
+
+    def _shuffle_tracked():
+        _shuf(); _cum[0] = _cum[0][_pd.index]
+    train_data._shuffle = _shuffle_tracked
+
+    def _apply_order(perm):
+        """Put the freshly loaded (unshuffled) training data into the order given by a cumulative permutation."""
+        _pd._reindex(perm); train_data.same_target_index = train_data.same_target_index[perm.numpy()]; _cum[0] = perm.clone()
+
+    def _save(**kw):
+        preempt.save(dict(kw, model=model.state_dict(), opt=trainer.optimizer.state_dict(), cur_step=trainer.cur_step,
+                          best_valid_score=trainer.best_valid_score, best_valid_result=trainer.best_valid_result,
+                          train_loss_dict=dict(trainer.train_loss_dict), hist=list(hist), elapsed=time.time() - t0,
+                          rng_now=preempt.rng_state(), saved_model_file=trainer.saved_model_file))
+
+    def _train_epoch_r(train_data, epoch_idx, loss_func=None, show_progress=False):
+        global t0
+        trainer.model.train(); loss_func = loss_func or trainer.model.calculate_loss; total_loss = None
+        here, _here[0] = _here[0], None
+        if here is not None and here["batch"] > 0:
+            ts = time.time(); _apply_order(here["cum_epoch"]); preempt.set_rng(here["rng_epoch"])
+            cum_epoch, rng_epoch = here["cum_epoch"], here["rng_epoch"]; iter(train_data)            # replays the shuffle
+            k = here["batch"]; train_data.pr = k * train_data.step; total_loss = here["total_loss"]; preempt.set_rng(here["rng_now"])
+            t0 += time.time() - ts; log(f"resumed epoch {epoch_idx} at batch {k:,} of {len(train_data):,}")
+        else:
+            cum_epoch, rng_epoch = _cum[0].clone(), preempt.rng_state(); iter(train_data); k = 0
+        while True:
+            if preempt.due():
+                _save(epoch=epoch_idx, batch=k, total_loss=total_loss, cum_epoch=cum_epoch, rng_epoch=rng_epoch)
+                if preempt.stop_requested(): preempt.exit_preempted(f"epoch {epoch_idx}, batch {k:,}")
+            try:
+                interaction = next(train_data)
+            except StopIteration:
+                break
+            interaction = interaction.to(trainer.device)
+            trainer.optimizer.zero_grad()
+            losses = loss_func(interaction)
+            if isinstance(losses, tuple):
+                loss = sum(losses); loss_tuple = tuple(per_loss.item() for per_loss in losses)
+                total_loss = loss_tuple if total_loss is None else tuple(map(sum, zip(total_loss, loss_tuple)))
+            else:
+                loss = losses; total_loss = losses.item() if total_loss is None else total_loss + losses.item()
+            trainer._check_nan(loss)
+            loss.backward()
+            if trainer.clip_grad_norm: clip_grad_norm_(trainer.model.parameters(), **trainer.clip_grad_norm)
+            trainer.optimizer.step(); k += 1
+            if os.environ.get("OPB_CKPT_TRACE"): open(os.environ["OPB_CKPT_TRACE"], "a").write(f"{epoch_idx}\t{k}\t{float(loss)!r}\n")
+        return total_loss
+    trainer._train_epoch = _train_epoch_r
+
+    def callback(epoch_idx, valid_score):
+        """After the released validation, checkpointing and early-stopping update of an epoch: epoch-end save point."""
+        if trainer.cur_step > trainer.stopping_step: return          # the released loop stops after this epoch
+        if preempt.due():
+            _save(epoch=epoch_idx + 1, batch=0, total_loss=None, cum_epoch=_cum[0].clone(), rng_epoch=None)
+            if preempt.stop_requested(): preempt.exit_preempted(f"after epoch {epoch_idx}")
+
+    if RES is not None and not RES.get("trained"):
+        model.load_state_dict(RES["model"]); trainer.optimizer.load_state_dict(RES["opt"])
+        trainer.start_epoch, trainer.cur_step, trainer.best_valid_score = RES["epoch"], RES["cur_step"], RES["best_valid_score"]
+        trainer.best_valid_result, trainer.train_loss_dict = RES["best_valid_result"], dict(RES["train_loss_dict"])
+        trainer.saved_model_file = RES["saved_model_file"]; hist[:] = RES["hist"]; t0 = time.time() - RES["elapsed"]
+        if RES["batch"] > 0: _here[0] = RES
+        else: _apply_order(RES["cum_epoch"]); preempt.set_rng(RES["rng_now"])
+        log(f"resumed at epoch {RES['epoch']}, batch {RES['batch']:,}, {RES['elapsed'] / 3600:.2f} h trained")
+if RES is not None and RES.get("trained"):          # change (6): training finished before a preemption; score its best model
+    trainer.saved_model_file, hist[:], train_hours = RES["saved_model_file"], RES["hist"], RES["train_hours"]
+    trainer.best_valid_score = RES["best_valid_score"]
+else:
+    trainer.fit(train_data, valid_data, saved=True, show_progress=False, callback_fn=callback)
+    train_hours = (time.time() - t0) / 3600
+    if preempt.on: preempt.save(dict(trained=True, saved_model_file=trainer.saved_model_file, hist=list(hist), train_hours=train_hours, best_valid_score=trainer.best_valid_score))
 model.load_state_dict(torch.load(trainer.saved_model_file, map_location=dev)["state_dict"])
 t1 = time.time(); Rk = ranks(np.arange(len(fl))); log(f"scored {len(fl):,} queries in {time.time() - t1:.0f} s")
 out = fl[["event_row", "cascade_id", "participant_id", "t", "split", "position", "in_all_sample", "in_novel_sample", "novel", "n_candidates"]].copy()

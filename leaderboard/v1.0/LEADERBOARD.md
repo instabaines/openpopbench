@@ -6,7 +6,7 @@ Test Hits@100 (%), mean ± sd over seeds. Heuristic rows are deterministic. † 
 
 | method | family | all events | no-tie events | newcomers (Task 2b) |
 |---|---|---|---|---|
-| TPNet§✓ | temporal_graph | 67.4 ± 0.5 | 43.8 ± 0.2 | 26.9 ± 3.2 |
+| TPNet§✓ | temporal_graph | 67.0 ± 0.0 | 43.6 ± 0.7 | 26.5 ± 3.7 |
 | Learned feature ranker✓ | feature_ranker | 65.4 ± 0.9 | 22.1 ± 2.4 | 27.1 ± 0.1 |
 | recency | heuristic | 52.7 | 36.7 | 24.2 |
 | Exposure Hawkes✓ | other | 45.6 ± 0.1 | 15.7 ± 0.7 | 16.7 ± 0.4 |
@@ -34,7 +34,7 @@ Test Hits@100 (%), mean ± sd over seeds. Heuristic rows are deterministic. † 
 
 | method | family | all events | no-tie events | newcomers (Task 2b) |
 |---|---|---|---|---|
-| TPNet§✓ | temporal_graph | 55.9 ± 1.0 | 33.7 ± 1.2 | 49.8 ± 5.0 |
+| TPNet§✓ | temporal_graph | 56.1 ± 0.6 | 33.0 ± 0.8 | 47.5 ± 6.1 |
 | Learned feature ranker✓ | feature_ranker | 54.0 ± 0.5 | 15.3 ± 0.6 | 47.2 ± 1.3 |
 | Exposure Hawkes✓ | other | 32.8 ± 0.0 | 4.8 ± 0.2 | 27.9 ± 0.6 |
 | HyperEvent§✓ | temporal_graph | 32.8 ± 0.5 | 15.7 ± 0.3 | 30.5 ± 1.3 |
@@ -57,17 +57,18 @@ Test Hits@100 (%), mean ± sd over seeds. Heuristic rows are deterministic. † 
 
 | method | family | all events | no-tie events | newcomers (Task 2b) |
 |---|---|---|---|---|
-| Learned feature ranker✓ | feature_ranker | 37.1 ± 0.7 | 14.7 ± 1.3 | 44.5 ± 1.1 |
-| Exposure Hawkes✓ | other | 21.4 ± 0.1 | 2.0 ± 0.1 | 20.5 ± 0.1 |
-| affinity | heuristic | 20.4 | 0.3 | 17.9 |
-| ReaRec✓ | sequential_recommender | 17.5 | 6.4 | 0.0 |
-| exposure | heuristic | 7.8 | 0.6 | 4.0 |
-| recency | heuristic | 4.3 | 2.9 | 6.5 |
-| SASRec✓ | sequential_recommender | 4.1 ± 1.3 | 2.0 ± 0.5 | 0.0 |
-| RMTPP✓ | point_process | 3.9 | 1.9 | 0.0 |
-| popularity | heuristic | 2.8 | 1.3 | 0.0 |
-| S2P2†✓ | point_process | 1.8 | 0.9 | 0.0 |
-| AttNHP†✓ | point_process | 0.0 | 0.0 | 0.0 |
+| Learned feature ranker✓ | feature_ranker | 45.6 ± 1.4 | 16.4 ± 0.7 | 48.5 ± 0.7 |
+| Exposure Hawkes✓ | other | 27.9 ± 0.0 | 1.4 ± 0.0 | 26.8 ± 0.1 |
+| affinity | heuristic | 26.8 | 0.4 | 22.9 |
+| ReaRec✓ | sequential_recommender | 24.7 ± 0.1 | 8.2 ± 0.2 | 0.0 |
+| exposure | heuristic | 11.1 | 1.2 | 4.2 |
+| recency | heuristic | 9.0 | 6.1 | 7.9 |
+| SASRec✓ | sequential_recommender | 7.4 ± 0.5 | 3.0 ± 0.1 | 0.0 |
+| RMTPP✓ | point_process | 7.2 ± 0.3 | 2.9 ± 0.0 | 0.0 |
+| S2P2✓ | point_process | 6.9 ± 1.6 | 2.4 ± 0.5 | 0.0 |
+| AttNHP✓ | point_process | 4.9 ± 1.1 | 1.9 ± 0.6 | 0.0 |
+| popularity | heuristic | 3.7 | 1.7 | 0.0 |
+| WSMTHP†✓ | point_process | 1.6 ± 1.4 | 0.7 ± 0.6 | 0.0 |
 
 ## bluesky_L
 
@@ -89,22 +90,22 @@ Test Hits@100 (%), mean ± sd over seeds. Heuristic rows are deterministic. † 
 | Exposure Hawkes✓ | other | 81.9 ± 0.0 | 17.0 ± 0.1 | 54.5 ± 0.0 |
 | affinity | heuristic | 80.6 | 6.7 | 50.1 |
 | ReaRec✓ | sequential_recommender | 75.7 ± 0.7 | 38.4 ± 0.6 | 0.0 |
-| MINDS✓ | diffusion | 69.0 | 30.4 | 0.0 |
+| MINDS✓ | diffusion | 68.7 ± 0.3 | 30.0 ± 0.4 | 0.0 |
 | exposure | heuristic | 66.9 | 15.0 | 38.4 |
-| S2P2✓ | point_process | 58.6 | 22.5 | 0.0 |
+| S2P2✓ | point_process | 57.6 ± 1.9 | 21.5 ± 1.4 | 0.0 |
 | DyHGCN✓ | diffusion | 51.2 | 18.7 | 0.0 |
-| RMTPP✓ | point_process | 50.5 | 17.0 | 0.0 |
-| AttNHP✓ | point_process | 48.0 | 16.9 | 0.0 |
+| RMTPP✓ | point_process | 50.4 ± 0.1 | 17.5 ± 0.5 | 0.0 |
+| AttNHP✓ | point_process | 46.2 ± 1.6 | 16.1 ± 1.0 | 0.0 |
 | recency | heuristic | 25.2 | 11.2 | 20.8 |
+| WSMTHP†✓ | point_process | 21.9 ± 1.7 | 5.0 ± 0.3 | 0.0 |
 | popularity | heuristic | 20.8 | 8.0 | 0.0 |
-| WSMTHP†✓ | point_process | 20.6 | 4.9 | 0.0 |
 | SASRec†✓ | sequential_recommender | 16.5 ± 1.4 | 4.3 ± 0.3 | 0.0 |
 
 ## reddit_S
 
 | method | family | all events | no-tie events | newcomers (Task 2b) |
 |---|---|---|---|---|
-| TPNet§✓ | temporal_graph | 14.0 ± 0.5 | 9.4 ± 0.3 | 3.5 ± 0.2 |
+| TPNet§✓ | temporal_graph | 14.3 ± 0.4 | 9.5 ± 0.5 | 3.0 ± 0.5 |
 | exposure | heuristic | 12.4 | 5.3 | 1.2 |
 | Learned feature ranker✓ | feature_ranker | 12.3 ± 0.7 | 6.6 ± 0.1 | 1.2 ± 0.4 |
 | MIM✓ | diffusion | 12.3 ± 0.0 | 7.1 ± 0.0 | 0.1 ± 0.0 |
@@ -132,7 +133,7 @@ Test Hits@100 (%), mean ± sd over seeds. Heuristic rows are deterministic. † 
 
 | method | family | all events | no-tie events | newcomers (Task 2b) |
 |---|---|---|---|---|
-| TPNet§✓ | temporal_graph | 13.4 ± 1.3 | 9.2 ± 0.6 | 5.3 ± 0.5 |
+| TPNet§✓ | temporal_graph | 15.0 ± 0.3 | 9.9 ± 0.1 | 6.5 ± 1.1 |
 | FEARec✓ | sequential_recommender | 10.4 ± 0.2 | 6.5 ± 0.2 | 0.0 |
 | Learned feature ranker✓ | feature_ranker | 10.0 ± 0.9 | 4.8 ± 0.4 | 1.3 ± 0.6 |
 | ReaRec✓ | sequential_recommender | 9.7 ± 0.2 | 6.0 ± 0.2 | 0.0 |
@@ -159,25 +160,25 @@ Test Hits@100 (%), mean ± sd over seeds. Heuristic rows are deterministic. † 
 
 | method | family | all events | no-tie events | newcomers (Task 2b) |
 |---|---|---|---|---|
-| TPNet§✓ | temporal_graph | 13.1 | 10.3 | 8.0 |
-| Learned feature ranker✓ | feature_ranker | 8.9 ± 0.5 | 5.3 ± 0.2 | 3.8 ± 0.4 |
-| ReaRec✓ | sequential_recommender | 8.6 | 6.0 | 0.0 |
-| FEARec✓ | sequential_recommender | 8.1 | 5.9 | 0.0 |
-| exposure | heuristic | 7.7 | 3.7 | 0.9 |
-| HyperEvent§✓ | temporal_graph | 6.9 | 5.1 | 2.7 |
-| Exposure Hawkes†✓ | other | 5.7 ± 0.1 | 2.8 ± 0.1 | 4.5 ± 0.2 |
-| affinity | heuristic | 3.5 | 0.5 | 0.2 |
-| SASRec✓ | sequential_recommender | 3.2 ± 0.3 | 2.0 ± 0.1 | 0.0 |
-| MINDS✓ | diffusion | 2.4 | 1.6 | 0.0 |
-| PMRCA✓ | diffusion | 1.1 | 0.8 | 0.0 |
-| S2P2✓ | point_process | 1.0 | 0.8 | 0.0 |
-| RMTPP✓ | point_process | 1.0 | 0.7 | 0.0 |
-| popularity | heuristic | 0.9 | 0.7 | 0.0 |
-| AttNHP†✓ | point_process | 0.9 | 0.6 | 0.0 |
-| WSMTHP†✓ | point_process | 0.8 | 0.6 | 0.0 |
-| EvolveGCN†✓ | temporal_graph | 0.7 | 0.5 | 0.9 |
-| recency | heuristic | 0.4 | 0.3 | 0.9 |
-| TNCN†§✓ | temporal_graph | 0.3 | 0.1 | 0.0 |
+| TPNet§✓ | temporal_graph | 11.6 ± 0.9 | 11.9 ± 0.6 | 14.5 ± 1.1 |
+| Learned feature ranker✓ | feature_ranker | 8.7 ± 0.2 | 4.9 ± 0.1 | 4.3 ± 1.1 |
+| ReaRec✓ | sequential_recommender | 8.4 ± 0.2 | 5.7 ± 0.1 | 0.0 |
+| FEARec✓ | sequential_recommender | 8.3 ± 0.2 | 5.7 ± 0.1 | 0.0 |
+| exposure | heuristic | 7.5 | 3.8 | 0.7 |
+| HyperEvent§✓ | temporal_graph | 6.9 ± 0.3 | 5.4 ± 0.2 | 5.4 |
+| Exposure Hawkes†✓ | other | 5.7 ± 0.1 | 2.9 ± 0.1 | 4.3 ± 0.2 |
+| affinity | heuristic | 3.5 | 0.6 | 0.7 |
+| MINDS✓ | diffusion | 3.0 ± 0.1 | 2.0 ± 0.1 | 0.0 |
+| SASRec✓ | sequential_recommender | 3.0 ± 0.1 | 2.0 ± 0.1 | 0.0 |
+| PMRCA✓ | diffusion | 1.2 ± 0.0 | 0.8 ± 0.0 | 0.0 |
+| S2P2✓ | point_process | 1.2 ± 0.3 | 0.8 ± 0.1 | 0.0 |
+| popularity | heuristic | 1.2 | 0.8 | 0.0 |
+| RMTPP✓ | point_process | 1.1 ± 0.1 | 0.8 ± 0.1 | 0.0 |
+| AttNHP†✓ | point_process | 1.1 ± 0.2 | 0.7 ± 0.1 | 0.0 |
+| WSMTHP†✓ | point_process | 0.8 ± 0.0 | 0.6 ± 0.0 | 0.0 |
+| EvolveGCN†✓ | temporal_graph | 0.8 ± 0.1 | 0.6 ± 0.1 | 1.3 ± 0.3 |
+| TNCN†§✓ | temporal_graph | 0.6 ± 0.1 | 0.5 ± 0.3 | 0.0 |
+| recency | heuristic | 0.5 | 0.5 | 0.9 |
 
 ## reddit_L
 
@@ -187,7 +188,7 @@ Test Hits@100 (%), mean ± sd over seeds. Heuristic rows are deterministic. † 
 | exposure | heuristic | 6.3 | 3.8 | 1.0 |
 | Exposure Hawkes†✓ | other | 3.5 ± 0.1 | 2.9 ± 0.0 | 3.1 ± 0.1 |
 | affinity | heuristic | 2.7 | 0.6 | 0.6 |
-| ReaRec✓ | sequential_recommender | 1.0 | 0.9 | 0.0 |
+| ReaRec✓ | sequential_recommender | 1.1 ± 0.1 | 0.9 ± 0.0 | 0.0 |
 | popularity | heuristic | 0.9 | 0.7 | 0.0 |
 | SASRec†✓ | sequential_recommender | 0.7 ± 0.1 | 0.6 ± 0.1 | 0.0 |
 | recency | heuristic | 0.3 | 0.1 | 0.2 |

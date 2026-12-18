@@ -1,7 +1,7 @@
 
 --- a/minds_bench.py
 +++ b/minds_bench.py
-@@ -0,0 +1,126 @@
+@@ -0,0 +1,165 @@
 +"""B4: MINDS (AAAI 2024, cspjiao/MINDS @ ce9fac0) on benchmark tables. Released model, loss and hyperparameters.
 +
 +    PYTHONPATH=../pydeps_dhg python minds_bench.py BENCH FLOORS.parquet OUTDIR DEVICE SEED [BUDGET_HOURS=8] [EPOCHS=50]
@@ -89,9 +89,35 @@
 +        loss = 0.7 * ml + 0.3 * R.MAE(tgt_len, pmac) + la + 0.05 * ld; optimizer.zero_grad(); loss.backward(); optimizer.step()
 +    probe(_step, len(tr_ids), int(os.environ.get("BATCH", 64)), os.environ["PROBE"], method="MINDS", bench=B, users=N)
 +ck = f"{OUT}/b4_seed{SEED}.pt"; best, bad, hist, t0 = -1.0, 0, [], time.time()
-+for ep in range(0 if os.environ.get("SCORE_ONLY") else EPOCHS):   # SCORE_ONLY=1: score the saved checkpoint in OUT (leakage test, 2026-11-08)
++# ---- change 2026-12-01: resumable training for low-priority (preemptible) runs. Active only with OPB_CKPT set
++# (benchmark_build/preempt.py); unset, RES is None, e0 = 0, k0 = 0 and the loop below is the v1.0 loop. The released
++# DataLoader reads the training cascades in a fixed order (no shuffle), so a resume moves its batch counter past the
++# batches already trained. Saves at batch boundaries (stop request or every OPB_CKPT_EVERY s), after the training phase of
++# each epoch (so a stop during validation loses only the validation) and at epoch ends.
++sys.path.insert(0, os.path.join(os.environ.get("OPB_ROOT", "."), "benchmark_build")); import preempt  # noqa: E402
++RES = preempt.load(); e0, k0, done0, skip_train = 0, 0, False, bool(os.environ.get("SCORE_ONLY"))
++
++
++def _save(**kw):
++    preempt.save(dict(kw, model=model.state_dict(), opt=optimizer.state_dict(), best=best, bad=bad, hist=list(hist),
++                      elapsed=time.time() - t0, rng_now=preempt.rng_state()))
++
++
++if RES is not None:
++    best, bad, hist = RES["best"], RES["bad"], list(RES["hist"]); t0 = time.time() - RES["elapsed"]
++    if RES.get("trained"): skip_train = True
++    else:
++        model.load_state_dict(RES["model"]); optimizer.load_state_dict(RES["opt"]); preempt.set_rng(RES["rng_now"])
++        e0, k0, done0 = RES["epoch"], RES["batch"], RES["train_done"]
++        log(f"resumed at epoch {e0}, batch {k0:,}{' (training phase done)' if done0 else ''}, {RES['elapsed'] / 3600:.2f} h trained")
++for ep in range(0 if skip_train else e0, 0 if skip_train else EPOCHS):   # SCORE_ONLY=1: score the saved checkpoint in OUT (leakage test, 2026-11-08)
 +    model.train(); tot = nw = 0.0
-+    for k, batch in enumerate(DataLoader(train, int(os.environ.get("BATCH", 64)), load_dict=True, cuda=False)):   # BATCH honoured in training too (2026-10-27 fix)
++    here = ep == e0 and RES is not None and not RES.get("trained")
++    if here and (k0 > 0 or done0): tot, nw = RES["tot"], RES["nw"]
++    dl = DataLoader(train, int(os.environ.get("BATCH", 64)), load_dict=True, cuda=False)   # BATCH honoured in training too (2026-10-27 fix)
++    if here: dl._iter_count = len(dl) if done0 else k0
++    k = dl._iter_count - 1
++    for k, batch in enumerate(dl, start=dl._iter_count):
 +        tgt, tgt_timestamp, tgt_idx, tgt_len = (item.to(dev) for item in batch); gold = tgt[:, 1:]
 +        pred_micro, pred_macro, loss_adv, loss_diff = model(hypergraph_list, relation_graph, tgt)
 +        micro_loss, _ = R.get_performance(micro_loss_func, (pred_micro[:, :-1, :] + prev_mask(tgt[:, :-1])).view(-1, pred_micro.size(-1)), gold)
@@ -99,14 +125,26 @@
 +        optimizer.zero_grad(); loss.backward(); optimizer.step()
 +        tot += float(micro_loss.detach()); nw += float(gold.ne(Constants.PAD).sum())
 +        if k % 1000 == 0: log(f"epoch {ep} batch {k:,} micro loss/word {float(micro_loss.detach()) / max(float(gold.ne(Constants.PAD).sum()), 1):.4f}")
++        if os.environ.get("OPB_CKPT_TRACE"): open(os.environ["OPB_CKPT_TRACE"], "a").write(f"{ep}\t{k}\t{float(loss)!r}\n")
 +        if (time.time() - t0) / 3600 > BUDGET: break
++        if preempt.due():
++            _save(epoch=ep, batch=k + 1, train_done=False, tot=tot, nw=nw)
++            if preempt.stop_requested(): preempt.exit_preempted(f"epoch {ep}, batch {k + 1:,}")
++    if preempt.on and not (here and done0): _save(epoch=ep, batch=k + 1, train_done=True, tot=tot, nw=nw)
 +    scores, _ = R.test_epoch(model, DataLoader(valid, min(64, int(os.environ.get("BATCH", 64))), load_dict=True, cuda=False, test=True), relation_graph, hypergraph_list, user_size, dev, [10, 50, 100])
 +    v = float(scores["map@100"]); hist.append(dict(epoch=ep, train_micro_loss=tot / max(nw, 1), **{k_: float(x) for k_, x in scores.items()}))
 +    log(f"epoch {ep} val {hist[-1]}")
 +    if v > best: best, bad = v, 0; torch.save(model.state_dict(), ck)
 +    else: bad += 1
 +    if bad >= 10 or (time.time() - t0) / 3600 > BUDGET: break
-+model.load_state_dict(torch.load(ck, map_location=dev)); model.eval(); train_hours = (time.time() - t0) / 3600
++    if preempt.on:
++        _save(epoch=ep + 1, batch=0, train_done=False, tot=0.0, nw=0.0)
++        if preempt.stop_requested(): preempt.exit_preempted(f"after epoch {ep}")
++model.load_state_dict(torch.load(ck, map_location=dev)); model.eval()
++if RES is not None and RES.get("trained"): train_hours = RES["train_hours"]
++else:
++    train_hours = (time.time() - t0) / 3600
++    if preempt.on: preempt.save(dict(trained=True, train_hours=train_hours, best=best, bad=bad, hist=list(hist), elapsed=0.0))
 +
 +fl = pd.read_parquet(FL).sort_values("event_row").reset_index(drop=True)
 +erow = con.execute(f"""SELECT cascade_id, "position" FROM read_parquet('{B}/events.parquet') ORDER BY t, cascade_id, "position" """).fetchnumpy()
@@ -114,6 +152,7 @@
 +Rk = np.zeros(len(fl)); QB = 32; t1 = time.time()
 +with torch.no_grad():
 +    for b0 in range(0, len(fl), QB):
++        if preempt.stop_requested(): preempt.exit_preempted("during scoring")   # restart scores again from the saved best model
 +        idx = list(range(b0, min(b0 + QB, len(fl)))); T = np.zeros((len(idx), 200), np.int64); last = []
 +        for r, i in enumerate(idx):
 +            s0 = cstart[qc[i]]; a = max(0, qp[i] - 199); seq = users[s0 + a:s0 + qp[i] + 1]; T[r, :len(seq)] = seq; last.append(len(seq) - 2)
@@ -131,7 +170,7 @@
 
 --- a/PORT_CHANGES.md
 +++ b/PORT_CHANGES.md
-@@ -0,0 +1,23 @@
+@@ -0,0 +1,34 @@
 +# MINDS: changes from the released code (cspjiao/MINDS @ ce9fac0, AAAI 2024)
 +
 +## G-repro (released `run.py`, Christianity, unchanged)
@@ -155,3 +194,14 @@
 +**2026-11-08, `SCORE_ONLY=1` (leakage test).** Skips training and scores the checkpoint already in OUT, loaded onto DEVICE (`map_location`). Used by the leakage test (`opb leakage`) to score one checkpoint on the original and the cut world. Released results are unaffected.
 +
 +- **Tuning check (2026-11-13; paper, Appendix F.3).** Environment overrides of the hyperparameters listed there; when unset, every value equals the released run.
++
++**2026-12-01, resumable training for low-priority runs.** Active only when `OPB_CKPT` is set (`benchmark_build/preempt.py`). Unset, the adapter runs exactly as in v1.0.
++- **Save points:**
++  - batch boundaries, on a stop request (then exit 75) or every `OPB_CKPT_EVERY` seconds;
++  - the end of each epoch's training phase, so a stop during validation loses only the validation;
++  - each epoch end.
++- **What a save holds:** the model, the Adam state, the selection state, the epoch's loss sums, the trained hours and the RNG states.
++- **Resume:** the released DataLoader reads cascades in a fixed order, so a resume sets its batch counter past the batches already trained.
++- **After training:** a state with `trained=True` is written, so a restart only scores. A stop during scoring exits, and the restart scores again.
++- **Test (Reddit S, 3 epochs of 583 batches):** one run went uninterrupted. A second was stopped at epoch 0 batch 301, at epoch 1 batch 294 and during the epoch-2 validation, and resumed each time. A restart in the trained state only scored. Both runs trained the same 1,749 batches, none repeated or skipped.
++- **MINDS is not run-to-run deterministic on the GPU.** The two runs' batch losses differ from batch 8, before any stop. Validation MAP@100 agrees to 4 decimals: 0.18816 and 0.18813 at epoch 0, 0.19034 and 0.19039 at epoch 2. The test therefore checks the mechanics, not bit equality.

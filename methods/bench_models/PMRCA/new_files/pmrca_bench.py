@@ -114,15 +114,71 @@ if os.environ.get("SCORE_ONLY"):   # change 5: score a saved checkpoint; the tra
     import ast
     hist = [ast.literal_eval(l.split("] epoch ", 1)[1]) for l in open(os.environ["SCORE_ONLY"], errors="replace") if "] epoch {" in l]
     args.epoch = 0; log(f"score only: checkpoint {args.model_path}, {len(hist)} epoch(s) from the log")
-for epoch in range(args.epoch):
-    tl, ta = runner.train_epoch(model, Budgeted(train_data), loss_func, optimizer)
+# ---- change (6), 2026-12-01: resumable training for low-priority (preemptible) runs. Active only with OPB_CKPT set
+# (benchmark_build/preempt.py); unset, the loop below is the v1.0 loop. The released DataLoader reads the training
+# cascades in a fixed order (no shuffle). _train_epoch_r is the released BaseRunner.train_epoch with save points at batch
+# boundaries; a resume moves the loader's batch counter past the batches already trained. Further saves after the
+# training phase of each epoch (a stop during validation loses only the validation) and at epoch ends. The state holds
+# the model, the Adam state, the warm-up step counter of the released ScheduledOptim, selection state and RNG states.
+sys.path.insert(0, os.path.join(os.environ.get("OPB_ROOT", "."), "benchmark_build")); import preempt  # noqa: E402
+RES = preempt.load(); e0, skip_train, _here = 0, False, [None]
+
+
+def _save(**kw):
+    preempt.save(dict(kw, model=model.state_dict(), opt=optimizer.optimizer.state_dict(), opt_steps=optimizer.n_current_steps,
+                      best=best, bad=bad, hist=list(hist), elapsed=time.time() - t0, rng_now=preempt.rng_state()))
+
+
+def _train_epoch_r(model, training_data, loss_func, optimizer):
+    """Released BaseRunner.train_epoch (tqdm display dropped) with save points; training_data is Budgeted(train_data)."""
+    model.train(); total_loss = n_total_users = n_total_correct = 0.0
+    here, _here[0] = _here[0], None
+    if here is not None:
+        train_data._iter_count = here["batch"]; total_loss, n_total_users, n_total_correct = (v.cuda() if torch.is_tensor(v) else v for v in here["acc"])   # sums are CUDA tensors; the save holds CPU copies
+        log(f"resumed epoch {epoch} at batch {here['batch']:,} of {len(train_data):,}")
+    for batch in training_data:
+        history_seq, history_seq_timestamp, history_seq_idx = (item.cuda() for item in batch)
+        gold = history_seq[:, 1:]
+        n_users = gold.data.ne(Constants.PAD).sum().float(); n_total_users += n_users
+        optimizer.zero_grad()
+        if hasattr(model, "before_epoch"): model.before_epoch()
+        loss, n_correct = model.get_performance(history_seq, history_seq_timestamp, history_seq_idx, loss_func, gold)
+        loss.backward(); optimizer.step(); optimizer.update_learning_rate()
+        n_total_correct += n_correct; total_loss += loss.item()
+        if os.environ.get("OPB_CKPT_TRACE"): open(os.environ["OPB_CKPT_TRACE"], "a").write(f"{epoch}\t{train_data._iter_count}\t{loss.item()!r}\n")
+        if preempt.due():
+            _save(epoch=epoch, batch=train_data._iter_count, phase="train", acc=(total_loss, n_total_users, n_total_correct))
+            if preempt.stop_requested(): preempt.exit_preempted(f"epoch {epoch}, batch {train_data._iter_count:,}")
+    return total_loss / n_total_users, n_total_correct / n_total_users
+
+
+if RES is not None:
+    best, bad, hist = RES["best"], RES["bad"], list(RES["hist"]); t0 = time.time() - RES["elapsed"]
+    if RES.get("trained"): skip_train = True; train_hours_res = RES["train_hours"]
+    else:
+        model.load_state_dict(RES["model"]); optimizer.optimizer.load_state_dict(RES["opt"]); optimizer.n_current_steps = RES["opt_steps"]
+        preempt.set_rng(RES["rng_now"]); e0 = RES["epoch"]
+        if RES["phase"] == "train": _here[0] = RES
+        log(f"resumed at epoch {e0} ({RES['phase']}), {RES['elapsed'] / 3600:.2f} h trained")
+for epoch in (range(0) if skip_train else range(e0, args.epoch)):
+    if preempt.on and RES is not None and epoch == e0 and RES.get("phase") == "validate":
+        tl, ta = RES["tl_ta"]; train_data._iter_count = RES["loader_pos"]
+    elif preempt.on:
+        tl, ta = _train_epoch_r(model, Budgeted(train_data), loss_func, optimizer)
+        _save(epoch=epoch, phase="validate", tl_ta=(tl, ta), loader_pos=train_data._iter_count)
+    else:
+        tl, ta = runner.train_epoch(model, Budgeted(train_data), loss_func, optimizer)
     vs = runner.test_epoch(model, valid_data); s = float(sum(vs.values()))
     torch.cuda.empty_cache()   # change 4: free the validation pass's cached blocks so the next batch's faiss GPU k-means can allocate
     hist.append(dict(epoch=epoch, loss=float(tl), train_hours=(time.time() - t0) / 3600, **{k: float(v) for k, v in vs.items()})); log(f"epoch {hist[-1]}")
     if s > best: best, bad = s, 0; torch.save(model.state_dict(), args.model_path)
     else: bad += 1
     if bad >= runner.patience or (time.time() - t0) / 3600 > BUDGET: break
-train_hours = hist[-1]["train_hours"] if os.environ.get("SCORE_ONLY") else (time.time() - t0) / 3600
+    if preempt.on:                                                                  # change (6): epoch end
+        _save(epoch=epoch + 1, phase="epoch")
+        if preempt.stop_requested(): preempt.exit_preempted(f"after epoch {epoch}")
+train_hours = hist[-1]["train_hours"] if os.environ.get("SCORE_ONLY") else train_hours_res if skip_train else (time.time() - t0) / 3600
+if preempt.on and not skip_train: preempt.save(dict(trained=True, train_hours=train_hours, best=best, bad=bad, hist=list(hist), elapsed=0.0))
 model.load_state_dict(torch.load(args.model_path)); model.eval()
 
 fl = pd.read_parquet(FL).sort_values("event_row").reset_index(drop=True)
@@ -132,6 +188,7 @@ first = torch.from_numpy(pa_["f"]).cuda(); elig = torch.from_numpy(pa_["is_crawl
 L = 199; Rk = np.zeros(len(fl)); nc = np.zeros(len(fl)); QB = int(os.environ.get("SCORE_QB", 32)); t1 = time.time()
 with torch.no_grad():
     for b0 in range(0, len(fl), QB):
+        if preempt.stop_requested(): preempt.exit_preempted("during scoring")   # change (6): a restart scores again
         idx = list(range(b0, min(b0 + QB, len(fl)))); T = np.zeros((len(idx), L + 1), np.int64); last = []
         for r, i in enumerate(idx):
             s0 = cstart[qc[i]]; seq = pid[s0 + max(0, qp[i] - L):s0 + qp[i]] + 2; T[r, :len(seq)] = seq; last.append(len(seq) - 1)

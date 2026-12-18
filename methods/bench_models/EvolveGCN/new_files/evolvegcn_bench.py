@@ -26,6 +26,7 @@ import sys
 import time
 
 import duckdb
+sys.path.insert(0, os.path.join(os.environ.get("OPB_ROOT", "."), "benchmark_build")); import preempt  # noqa: E402  change (5)
 import numpy as np
 import pandas as pd
 import torch
@@ -142,6 +143,7 @@ def embeddings(idx):
 def ranks(rows):
     gcn.eval(); classifier.eval(); Rk = np.zeros(len(rows)); nc = np.zeros(len(rows)); cache = {}
     for k, r in enumerate(fl.event_row.values[rows]):
+        if preempt.stop_requested(): preempt.exit_preempted("during ranking")      # change (5); always False without OPB_CKPT
         r = int(r); tq = int(ev["t"][r]); c = int(ev["cascade_id"][r]); y = int(ev["participant_id"][r]); idx = int(k_ev[r]) - 1
         if idx not in cache: cache.clear(); cache[idx] = embeddings(idx)
         Z = cache[idx]
@@ -158,8 +160,42 @@ def ranks(rows):
 
 assert int(k_ev[fl.event_row.values].min()) - 1 - args.num_hist_steps >= int(dataset.min_time), "query snapshots need num_hist_steps of history"
 best, bad, hist, t0 = -1.0, 0, [], time.time(); ck = f"{OUT}/evolvegcn_seed{SEED}.pt"
-for e in range(args.num_epochs):
-    trainer.run_epoch(train_loader, e, "TRAIN", grad=True)
+# ---- change (5), 2026-12-01: resumable training for low-priority (preemptible) runs. Active only with OPB_CKPT set
+# (benchmark_build/preempt.py); unset, e0 = 0 and the loop below is the v1.0 loop. Save points are epoch ends (an epoch is
+# about 6 minutes on Reddit M; the loader does not shuffle): GCN tensors, classifier, both Adam states, the released
+# step counter, selection state, trained hours and RNG states, saved after every epoch (the state is small). A stop request
+# during an epoch or a ranking pass exits at once; the run resumes from the last epoch end (at most one epoch is redone).
+RES = preempt.load(); e0 = 0; skip_train = False
+
+
+def _save(**kw):
+    preempt.save(dict(kw, gcn=[p.detach().cpu().clone() for p in gcn.parameters()], cls=classifier.state_dict(),
+                      gcn_opt=trainer.gcn_opt.state_dict(), cls_opt=trainer.classifier_opt.state_dict(), tr_step=trainer.tr_step,
+                      best=best, bad=bad, hist=list(hist), elapsed=time.time() - t0, rng_now=preempt.rng_state()))
+
+
+if RES is not None:
+    best, bad, hist = RES["best"], RES["bad"], list(RES["hist"]); t0 = time.time() - RES["elapsed"]
+    if RES.get("trained"):
+        skip_train = True; train_hours = RES["train_hours"]
+    else:
+        with torch.no_grad():
+            for p, q in zip(gcn.parameters(), RES["gcn"]): p.copy_(q)
+        classifier.load_state_dict(RES["cls"]); trainer.gcn_opt.load_state_dict(RES["gcn_opt"]); trainer.classifier_opt.load_state_dict(RES["cls_opt"])
+        trainer.tr_step = RES["tr_step"]; e0 = RES["epoch"]; preempt.set_rng(RES["rng_now"])
+        log(f"resumed at epoch {e0}, {RES['elapsed'] / 3600:.2f} h trained, best {best:.5f}")
+class _Stoppable:
+    """Change (5): the training loader; exits on a stop request (resume from the last epoch end)."""
+    def __init__(self, dl): self.dl = dl
+    def __len__(self): return len(self.dl)
+    def __iter__(self):
+        for b in self.dl:
+            if preempt.stop_requested(): preempt.exit_preempted("during an epoch")
+            yield b
+
+
+for e in (range(0) if skip_train else range(e0, args.num_epochs)):
+    trainer.run_epoch(_Stoppable(train_loader) if preempt.on else train_loader, e, "TRAIN", grad=True)
     if e > args.eval_after_epochs or (time.time() - t0) / 3600 > BUDGET:
         te = time.time(); r = ranks(val_sel); mrr = float((1 / r).mean())
         hist.append(dict(epoch=e, val_mrr=mrr, val_hits100=float((r <= 100).mean()), train_hours=(time.time() - t0) / 3600, eval_s=time.time() - te)); log(f"epoch {hist[-1]}")
@@ -167,7 +203,12 @@ for e in range(args.num_epochs):
         else: bad += 1
         if bad > args.early_stop_patience: break
     if (time.time() - t0) / 3600 > BUDGET: break
-train_hours = (time.time() - t0) / 3600
+    if preempt.on:                                                      # change (5): epoch end
+        _save(epoch=e + 1)
+        if preempt.stop_requested(): preempt.exit_preempted(f"after epoch {e}")
+if not skip_train:
+    train_hours = (time.time() - t0) / 3600
+    if preempt.on: preempt.save(dict(trained=True, train_hours=train_hours, best=best, bad=bad, hist=list(hist), elapsed=0.0))   # change (5)
 st = torch.load(ck); classifier.load_state_dict(st["cls"])
 with torch.no_grad():          # EGCN replaces self._parameters with a ParameterList, so state_dict() fails: restore tensors in order
     for p, q in zip(gcn.parameters(), st["gcn"]): p.copy_(q)

@@ -25,7 +25,7 @@ export OPB_DATA=/path/to/out/release
 The script runs the steps used for the paper:
 1. Parse the source.
 2. Build the full tables. Accounts are numbered with the permutation file.
-3. Draw the Forest Fire tiers: S and Mid with p_f = 0.35 and seed 1; M with p_f = 0.7 and seed 1.
+3. Draw the Forest Fire tiers: S and Mid with p_f = 0.35 and seed 1; M with p_f = 0.35 and seed 1, drawn separately.
 4. Sample the queries and the 10% subsample.
 5. Derive the newcomer, Task 2a and Task 3 files.
 6. Write the release layout.

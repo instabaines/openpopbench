@@ -160,14 +160,32 @@ first = torch.from_numpy(pa_["f"]).cuda(); elig = torch.from_numpy(pa_["is_crawl
 cstart_ev = pd.DataFrame({"c": ev["cascade_id"], "p": ev["participant_id"], "r": np.arange(E)})       # earlier participants per query
 
 
+# ---- change 2026-12-01: resumable runs for low-priority (preemptible) jobs. Active only with OPB_CKPT set
+# (benchmark_build/preempt.py); unset, nothing below changes the run. Training saves after every epoch (about 35 minutes
+# on Reddit M): model, Adam state, early-stopping state, the random-projection key counter, history, trained hours and RNG
+# states; a stop request during an epoch or a validation exits at once and the run resumes from the last epoch end.
+# Scoring (about 22 h on Reddit M) saves its position in the update stream with the walk matrices and the ranks so far,
+# at query boundaries (stop request or every OPB_CKPT_EVERY s), and resumes there.
+sys.path.insert(0, os.path.join(os.environ.get("OPB_ROOT", "."), "benchmark_build")); import preempt  # noqa: E402
+RES = preempt.load()
+
+
 @torch.no_grad()
-def score_all(rows, chunk=int(os.environ.get("SCORE_CHUNK", 8192))):
+def score_all(rows, chunk=int(os.environ.get("SCORE_CHUNK", 8192)), resumable=False):
     """Released update stream from a reset; full-candidate rank of each floors query in `rows` (ascending event_row)."""
     random_projections._k = 10 ** 6                    # scoring draw: the same key in every run, trained or score-only
     model.eval(); model[0].set_neighbor_sampler(fast); random_projections.reset_random_projections()
-    Rk = np.zeros(len(rows)); nc = np.zeros(len(rows)); ptr = 0; pending = []
+    Rk = np.zeros(len(rows)); nc = np.zeros(len(rows)); ptr = 0; pending = []; k0 = 0
+    if resumable and RES is not None and RES.get("phase") == "score":
+        random_projections.load_state_dict(RES["rp"]); ptr, k0, Rk, nc = RES["ptr"], RES["k"], RES["Rk"], RES["nc"]
+        log(f"resumed scoring at query {k0:,} of {len(rows):,}")
     prefix = cstart_ev.groupby("c")
     for k, r in enumerate(rows):
+        if k < k0: continue
+        if resumable and preempt.due():
+            preempt.save(dict(phase="score", trained=True, k=k, ptr=ptr, Rk=Rk, nc=nc, rp=random_projections.state_dict(),
+                              hist=list(hist), train_hours=train_hours, score_elapsed=time.time() - t_score))
+            if preempt.stop_requested(): preempt.exit_preempted(f"scoring, query {k:,}")
         r = int(r); tq = ts[r]; c = int(ev["cascade_id"][r]); y = int(ev["participant_id"][r])
         stop = np.searchsorted(ts, tq, side="left")                                 # edges strictly before t
         while ptr < stop:
@@ -201,11 +219,20 @@ if os.environ.get("LEAK_INPUTS"):   # training-side leakage test, step A (paper,
                       val_neg_pool=[val_neg_edge_sampler.unique_src_node_ids, val_neg_edge_sampler.unique_dst_node_ids],
                       init_model={k: cut_rows(v) for k, v in model.state_dict().items()},
                       args={k: str(v) for k, v in vars(args).items() if k != "device"})
-hist = []; t0 = time.time()
+hist = []; t0 = time.time(); e0 = 0; skip_train = bool(os.environ.get("SCORE_ONLY"))
 if os.environ.get("MAX_EPOCHS"): args.num_epochs = int(os.environ["MAX_EPOCHS"])   # one full epoch at scale (paper, Section 4.4)
-for epoch in range(0 if os.environ.get("SCORE_ONLY") else args.num_epochs):   # SCORE_ONLY=1: score the saved checkpoint in OUT (leakage test, 2026-11-08)
+if RES is not None:                                   # change 2026-12-01 (resume)
+    hist = list(RES["hist"])
+    if RES.get("trained"): skip_train = True; train_hours = RES["train_hours"]
+    else:
+        model.load_state_dict(RES["model"]); optimizer.load_state_dict(RES["opt"]); random_projections._k = RES["rp_k"]
+        early_stopping.counter, early_stopping.best_metrics, early_stopping.early_stop = RES["es"]
+        t0 = time.time() - RES["elapsed"]; e0 = RES["epoch"]; preempt.set_rng(RES["rng_now"])
+        log(f"resumed at epoch {e0}, {RES['elapsed'] / 3600:.2f} h trained")
+for epoch in (range(0) if skip_train else range(e0, args.num_epochs)):   # SCORE_ONLY=1: score the saved checkpoint in OUT (leakage test, 2026-11-08)
     model.train(); model[0].set_neighbor_sampler(train_neighbor_sampler); random_projections.reset_random_projections(); losses = []
     for batch_idx, ix in enumerate(train_idx_data_loader):
+        if preempt.stop_requested(): preempt.exit_preempted(f"epoch {epoch}, batch {batch_idx:,} (resume from the last epoch end)")
         ix = ix.numpy(); bs, bd, bt = train_data.src_node_ids[ix], train_data.dst_node_ids[ix], train_data.node_interact_times[ix]
         _, nd = train_neg_edge_sampler.sample(size=len(bs))
         se, de = model[0].compute_src_dst_node_temporal_embeddings(src_node_ids=bs, dst_node_ids=bd, node_interact_times=bt)
@@ -232,13 +259,22 @@ for epoch in range(0 if os.environ.get("SCORE_ONLY") else args.num_epochs):   # 
     hist.append(dict(epoch=epoch, train_loss=float(np.mean(losses)), train_hours=(time.time() - t0) / 3600, **{f"val_{k}": v for k, v in vm.items()}))
     log(f"epoch {epoch} {hist[-1]}")
     if early_stopping.step([(k, v, True) for k, v in vm.items()], model, args) or (time.time() - t0) / 3600 > BUDGET: break
-train_hours = (time.time() - t0) / 3600
+    if preempt.on:                                    # change 2026-12-01: epoch end
+        preempt.save(dict(epoch=epoch + 1, model=model.state_dict(), opt=optimizer.state_dict(), rp_k=random_projections._k,
+                          es=(early_stopping.counter, early_stopping.best_metrics, early_stopping.early_stop), hist=list(hist),
+                          elapsed=time.time() - t0, rng_now=preempt.rng_state()))
+        if preempt.stop_requested(): preempt.exit_preempted(f"after epoch {epoch}")
+if not (RES is not None and RES.get("trained")):
+    train_hours = (time.time() - t0) / 3600
+    if preempt.on: preempt.save(dict(phase="trained", trained=True, hist=list(hist), train_hours=train_hours))
 model.load_state_dict(torch.load(ck, map_location=args.device)["model"])
 if os.environ.get("SCORE_ONLY"): torch.manual_seed(SEED)   # same random-projection draw in every score-only run
-a = time.time(); Rk, nc = score_all(fl.event_row.values)
+# t_score: scoring start (named apart from the chunk loop variable `a` inside score_all, which shadowed it there)
+t_score = time.time() - (RES["score_elapsed"] if RES is not None and RES.get("phase") == "score" else 0.0)
+Rk, nc = score_all(fl.event_row.values, resumable=preempt.on)
 assert np.array_equal(nc, fl.n_candidates.values), "candidate set differs from floors"
-log(f"scored {len(fl):,} queries ({nc.sum():.3e} pairs) in {time.time() - a:.0f} s")
+log(f"scored {len(fl):,} queries ({nc.sum():.3e} pairs) in {time.time() - t_score:.0f} s")
 out = fl[["event_row", "cascade_id", "participant_id", "t", "split", "position", "in_all_sample", "in_novel_sample", "novel", "n_candidates"]].copy()
 out["rank_tpnet"] = Rk; out.to_parquet(f"{OUT}/tpnet_seed{SEED}.parquet", index=False)
-json.dump(dict(seed=SEED, hist=hist, train_hours=train_hours, scoring_hours=(time.time() - a) / 3600, budget_h=BUDGET, args=vars(args)), open(f"{OUT}/tpnet_seed{SEED}.json", "w"), indent=1, default=str)
+json.dump(dict(seed=SEED, hist=hist, train_hours=train_hours, scoring_hours=(time.time() - t_score) / 3600, budget_h=BUDGET, args=vars(args)), open(f"{OUT}/tpnet_seed{SEED}.json", "w"), indent=1, default=str)
 log("DONE")

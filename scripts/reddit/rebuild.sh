@@ -11,9 +11,9 @@ cd "$B"
 HESSEL_SRC=$SRC/only_meta_and_stats $PY parse_reddit.py "$OUT/parsed"
 REDDIT_PARSED=$OUT/parsed REDDIT_OUT=$OUT/v0.1 ID_PERM=$PERM $PY build_reddit.py
 TIERS=S:50000,Mid:150000 $PY ff_tiers.py "$OUT/v0.1" "$OUT/v0.1_ladderE/pf0.35_s1" 0.35 1
-TIERS=M:500000 $PY ff_tiers.py "$OUT/v0.1" "$OUT/v0.1_ladderE/pf0.7_s1" 0.7 1
+TIERS=M:500000 $PY ff_tiers.py "$OUT/v0.1" "$OUT/v0.1_M/pf0.35_s1" 0.35 1
 declare -A TB=([reddit_S]=$OUT/v0.1_ladderE/pf0.35_s1/tier_S [reddit_Mid]=$OUT/v0.1_ladderE/pf0.35_s1/tier_Mid
-               [reddit_M]=$OUT/v0.1_ladderE/pf0.7_s1/tier_M [reddit_L]=$OUT/v0.1)
+               [reddit_M]=$OUT/v0.1_M/pf0.35_s1/tier_M [reddit_L]=$OUT/v0.1)
 mkdir -p "$OUT/eval/sub10" "$OUT/eval/t2" "$OUT/eval/t4"
 J="{"
 for t in reddit_S reddit_Mid reddit_M reddit_L; do

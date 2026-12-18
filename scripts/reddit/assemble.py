@@ -15,7 +15,7 @@ if sys.argv[1] == "--check":
     sys.exit(1 if bad else 0)
 OUT = sys.argv[1]
 TB = {"reddit_S": "v0.1_ladderE/pf0.35_s1/tier_S", "reddit_Mid": "v0.1_ladderE/pf0.35_s1/tier_Mid",
-      "reddit_M": "v0.1_ladderE/pf0.7_s1/tier_M", "reddit_L": "v0.1"}
+      "reddit_M": "v0.1_M/pf0.35_s1/tier_M", "reddit_L": "v0.1"}
 for t, tb in TB.items():
     src = {n: f"{OUT}/{tb}/{n}.parquet" for n in ("events", "cascades", "edges", "participants")}
     src |= {"queries": f"{OUT}/eval/floors_{t}.parquet", "queries_sub10": f"{OUT}/eval/sub10/floors_{t}.parquet",

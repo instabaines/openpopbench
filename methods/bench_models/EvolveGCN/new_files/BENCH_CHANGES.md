@@ -16,3 +16,9 @@
 - **Effect:** no other sample changes. The number dropped is logged.
 
 **Change (4), 2026-10-22: empty label snapshots at scoring.** At scoring time only the node embeddings of `get_sample` are used, not its label negatives. When the label snapshot after a query is empty (late test queries on Reddit S), the released negative sampler fails, so it returns an empty negative set there. Training is unaffected.
+
+**Change (5), 2026-12-01: resumable training for low-priority runs.** Active only when `OPB_CKPT` is set (`benchmark_build/preempt.py`). Unset, the adapter runs exactly as in v1.0.
+- **What it saves:** after every epoch, the GCN tensors, the classifier, both Adam states, the released step counter, the selection state (best, patience counter, history), the trained hours and the RNG states. The state is small, and an epoch is about 6 minutes on Reddit M. The loader does not shuffle.
+- **Stops:** a stop request during an epoch or a ranking pass exits at once with code 75. The run resumes from the last epoch end, so at most one epoch is redone. A state with `trained=True` is written after training, so a later restart only scores.
+- **Test (Reddit S, budget 0.12 h):** one run went uninterrupted. A second was stopped during a validation ranking and again mid-epoch, and resumed each time (epochs 8 and 11). A restart in the trained state only scored.
+- **EvolveGCN is not run-to-run deterministic on the GPU.** A second uninterrupted run differs from the first from the first validation on, by as much as the resumed run does. Validation MRR at epoch 6 was 0.00276, 0.00301 and 0.00284 for the two uninterrupted runs and the resumed one. Test Hits@100 was 1.75%, 1.96% and 1.85%. The test therefore checks the mechanics, not bit equality.

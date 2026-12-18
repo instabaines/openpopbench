@@ -14,3 +14,9 @@
    - **Selection:** Recall@10 under full ranking on 5,000 validation queries.
    - **Scoring:** `full_sort_predict` over the full candidate set.
    - The embedding plot in quick_start is skipped.
+6. **Resumable training for low-priority runs (2026-12-01).** Active only when `OPB_CKPT` is set (`benchmark_build/preempt.py`). Unset, the adapter runs exactly as in v1.0.
+   - **Shuffle replay:** the released RecBole dataloader shuffles the training data in place, and each shuffle permutes the previous order. The adapter tracks the cumulative permutation and restores it on resume, together with `same_target_index`.
+   - **What it saves:** `_train_epoch_r` is the released `_train_epoch` with save points at batch boundaries. A save holds the model, the Adam state, the epoch, the batch, the cumulative order, the early-stopping state (start epoch, current step, best validation score and result, loss history, saved model file) and the RNG states. Saves also happen at every epoch end, unless early stopping has ended the run.
+   - **Stops:** a stop request exits with code 75 at the next batch boundary. A state with `trained=True` is written after training, so a later restart only scores.
+   - **Cache:** `PREP_ONLY=1` exits after `data_preparation`, so the semantic-augmentation cache can be built once on the CPU. Reddit M needs about 12 hours for it, and a queued job then loads it instead of rebuilding it after every preemption.
+   - **Test (Bluesky S, budget 1.0 h, three epochs):** one run went uninterrupted. A second was stopped at epoch 0 batch 302 and at epoch 1 batch 205, and resumed each time. A final restart in the trained state only scored. All 20,820 per-batch training losses and all 77,249 ranks are bit-identical between the two runs.

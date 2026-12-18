@@ -24,3 +24,8 @@ The G-repro run used the unmodified `train_evaluation_tgb.py --dataset tgbl-wiki
   - No rescoring needed.
 
 - **Tuning check (2026-11-13; paper, Appendix F.3).** Environment overrides of the hyperparameters listed there; when unset, every value equals the released run.
+
+- **Change (6), 2026-12-01: resumable training and scoring for low-priority runs.** Active only when `OPB_CKPT` is set (`benchmark_build/preempt.py`). Unset, the adapter runs exactly as in v1.0.
+  - **Training:** a save at every epoch end holds the model, the Adam state, the selection state, the history, the trained hours and the RNG states. A stop request during an epoch exits with code 75, and the run resumes from the last epoch end. A state with `trained=True` is written after training.
+  - **Scoring:** scoring streams events through the adjacency table. A save holds that table, the stream pointer, the next query and the ranks so far, so a stop during scoring loses at most the time since the last save.
+  - **Test (Reddit S, sub10 queries, budget 0.12 h):** one run went uninterrupted. A second was stopped mid-epoch and again during scoring at query 1,671 of 7,713, and resumed each time. The training loss and validation MRR of both epochs are identical to every digit. The uninterrupted run crossed the time budget after epoch 1 and the resumed run after epoch 2, so the two scored different checkpoints. A third run scored the resumed run's checkpoint without interruption. Its 7,713 ranks equal those of the interrupted scoring.

@@ -117,11 +117,32 @@ if os.environ.get("LEAK_INPUTS"):   # training-side leakage test, step A (paper,
     leak_inputs.check(user_train=user_train, usernum=usernum, itemnum=itemnum, args=vars(args), val_sel=val_sel,
                       val_queries=[S_, y_, tq_, Pm_], val_ncand=fl.n_candidates.values[val_sel], elig=elig,
                       first_seen_vs_val=np.where(first <= tmax, first, np.iinfo(np.int64).max))
-sampler = WarpSampler(user_train, usernum, itemnum, batch_size=args.batch_size, maxlen=args.maxlen, n_workers=3)
+# ---- change (6), 2026-12-01: resumable training for low-priority (preemptible) runs. Active only with OPB_CKPT set
+# (benchmark_build/preempt.py); unset, RES is None, e0 = 1, s0 = 0 and the loop below is the v1.0 loop.
+sys.path.insert(0, os.path.join(os.environ.get("OPB_ROOT", "."), "benchmark_build")); import preempt  # noqa: E402
+RES = preempt.load(); e0, s0 = 1, 0
+if preempt.on:
+    rsaver = tf.train.Saver(max_to_keep=None)      # all global variables: weights, Adam moments, beta powers
+
+
+    def _save(**kw):
+        """TF variables to one of two alternating prefixes, then the state dict naming it (atomic rename)."""
+        pre = f"{preempt.PATH}.tf_{'ab'[_n[0] % 2]}"; _n[0] += 1
+        rsaver.save(sess, pre, write_meta_graph=False, write_state=False)
+        preempt.save(dict(kw, tf=pre, best=best, hist=list(hist), elapsed=time.time() - t0, since_eval=time.time() - last_eval))
+    _n = [0]
 ck = f"{OUT}/sasrec_seed{SEED}.ckpt"; best, hist, t0, last_eval = -1.0, [], time.time(), time.time()
+if RES is not None:
+    best, hist = RES["best"], RES["hist"]; t0 = time.time() - RES["elapsed"]; last_eval = time.time() - RES["since_eval"]
+    if not RES.get("trained"):
+        rsaver.restore(sess, RES["tf"]); e0, s0 = RES["epoch"], RES["step"]; loss, auc = RES["loss"], RES["auc"]
+        np.random.seed([SEED, e0, s0])    # fresh sampler worker seeds (the released sampler is not replayable; see BENCH_CHANGES.md)
+        log(f"resumed at epoch {e0}, step {s0:,}, {RES['elapsed'] / 3600:.2f} h trained, best {best:.4f}")
+skip_train = bool(os.environ.get("SCORE_ONLY")) or bool(RES is not None and RES.get("trained"))
+sampler = WarpSampler(user_train, usernum, itemnum, batch_size=args.batch_size, maxlen=args.maxlen, n_workers=3)
 try:
-    for epoch in (range(0) if os.environ.get("SCORE_ONLY") else range(1, args.num_epochs + 1)):   # SCORE_ONLY=1: score the saved checkpoint in OUT (leakage test, 2026-11-08)
-        for step in range(num_batch):
+    for epoch in (range(0) if skip_train else range(e0, args.num_epochs + 1)):   # SCORE_ONLY=1: score the saved checkpoint in OUT (leakage test, 2026-11-08)
+        for step in range(s0 if epoch == e0 else 0, num_batch):
             u, seq, pos, neg = sampler.next_batch()
             auc, loss, _ = sess.run([model.auc, model.loss, model.train_op], {model.u: u, model.input_seq: seq, model.pos: pos, model.neg: neg, model.is_training: True})
             over = (time.time() - t0) / 3600 > BUDGET
@@ -132,14 +153,20 @@ try:
                 if v_ > best: best = v_; saver.save(sess, ck)
                 t0 += time.time() - te; last_eval = time.time()        # evaluation time does not count against the training budget
             if over: break
+            if preempt.due():                                          # change (6): batch boundary; resume at the next step
+                _save(epoch=epoch, step=step + 1, loss=float(loss), auc=float(auc))
+                if preempt.stop_requested(): preempt.exit_preempted(f"epoch {epoch}, step {step + 1:,}")
         if (time.time() - t0) / 3600 > BUDGET: break
         if epoch % 20 == 0: log(f"epoch {epoch} done, loss {float(loss):.4f}")
 finally:
     sampler.close()
 train_hours = hist[-1]["train_hours"] if hist else 0.0
+if preempt.on and not skip_train: preempt.save(dict(trained=True, best=best, hist=list(hist), elapsed=time.time() - t0, since_eval=0.0))   # change (6)
 saver.restore(sess, ck); t1 = time.time()
 Rk = ranks(np.arange(len(fl))); log(f"scored {len(fl):,} queries in {time.time() - t1:.0f} s")
 out = fl[["event_row", "cascade_id", "participant_id", "t", "split", "position", "in_all_sample", "in_novel_sample", "novel", "n_candidates"]].copy()
 out["rank_sasrec"] = Rk; out.to_parquet(f"{OUT}/sasrec_seed{SEED}.parquet", index=False)
 json.dump(dict(seed=SEED, hist=hist, best_val_ndcg10=best, train_hours=train_hours, budget_h=BUDGET, args=vars(args)), open(f"{OUT}/sasrec_seed{SEED}.json", "w"), indent=1)
+if preempt.on:                                                  # change (6): the scheduler deletes the state file itself
+    import glob; [os.remove(f) for f in glob.glob(f"{preempt.PATH}.tf_*")]
 log("DONE")
