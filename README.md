@@ -20,7 +20,7 @@ OpenPopBench is a training and evaluation harness and a continuous benchmark for
    | platform | tiers |
    |---|---|
    | Bluesky 2025 | S, Mid, M, L |
-   | Telegram 2024 | L |
+   | Telegram 2024 | Full |
    | Reddit 2012–13 | S, Mid, M, L |
 
    Each tier comes with fixed query files, newcomer labels and the Task 2a and Task 3 baselines.
@@ -127,7 +127,7 @@ There are two tracks:
 
 - **Leakage test.** `opb leakage cut` deletes everything at or after a cut time inside the test window; `opb leakage test` re-scores the same checkpoint on both worlds. Outputs for queries before the cut must not change (paper §6.1).
 - **Reproduction.** `opb run METHOD TIER --score-only` re-scores a saved checkpoint and must reproduce the rank file it wrote.
-- **Paper check.** `python -m openpopbench.tests.check_against_paper` compares the results with the paper's leaderboards (`leaderboard/v1.0/paper_values.json`). It matches 1,248 of 1,248 values.
+- **Paper check.** `python -m openpopbench.tests.check_against_paper` compares the results with the paper's leaderboards (`leaderboard/v1.0/paper_values.json`). It matches 1,261 of 1,261 values.
 
 ## Versions and the continuous benchmark
 
@@ -142,6 +142,45 @@ The scripts and adapters were written before the task names of the paper were fi
 - floors are the heuristics (`floors_eval.py` computes the four heuristic ranks of `queries.parquet`);
 - `novel` is the no-tie slice, and `unseen_train` the newcomer label;
 - b1 is the learned feature ranker and b6 the exposure Hawkes model.
+
+## Acknowledgments
+
+OpenPopBench depends on the code that the authors of each method released. We thank them for making it public. Please cite the original paper of every method you use, as well as ours.
+
+| Method | Paper | Authors' code | Commit | License |
+|---|---|---|---|---|
+| TopoLSTM | Wang et al., ICDM 2017 | [vwz/topolstm](https://github.com/vwz/topolstm) | 518b789 | none stated |
+| MIM | Cheng et al., IEEE TKDE 2025 | [CZ-TAO12/MIM](https://github.com/CZ-TAO12/MIM) | e075dd5 | none stated |
+| MINDS | Jiao et al., AAAI 2024 | [cspjiao/MINDS](https://github.com/cspjiao/MINDS) | ce9fac0 | none stated |
+| PMRCA | He et al., SIGIR 2025 | [HeyWeCome/PMRCA](https://github.com/HeyWeCome/PMRCA) | 07b8787 | none stated |
+| EvolveGCN | Pareja et al., AAAI 2020 | IBM/EvolveGCN (no longer public) | 9086906 | Apache 2.0 |
+| TPNet | Lu et al., NeurIPS 2024 | [lxd99/TPNet](https://github.com/lxd99/TPNet) | 7dd0cf4 | MIT |
+| HyperEvent | Gao et al., 2025 | [jianjianGJ/HyperEvent](https://github.com/jianjianGJ/HyperEvent) | 148fca7 | Apache 2.0 |
+| TNCN | Zhang et al., LoG 2025 | [GraphPKU/TNCN](https://github.com/GraphPKU/TNCN) | 4c93a2a | MIT |
+| RMTPP | Du et al., KDD 2016 | [EasyTPP](https://github.com/ant-research/EasyTemporalPointProcess) | package 0.3.0 | Apache 2.0 |
+| AttNHP | Yang et al., ICLR 2022 | [EasyTPP](https://github.com/ant-research/EasyTemporalPointProcess) | package 0.3.0 | Apache 2.0 |
+| S2P2 | Chang et al., NeurIPS 2025 | [EasyTPP](https://github.com/ant-research/EasyTemporalPointProcess) | package 0.3.0 | Apache 2.0 |
+| WSMTHP | Cao et al., NeurIPS 2024 | [EasyTPP](https://github.com/ant-research/EasyTemporalPointProcess) | package 0.3.0 | Apache 2.0 |
+| SASRec | Kang and McAuley, ICDM 2018 | [kang205/SASRec](https://github.com/kang205/SASRec) | e373896 | Apache 2.0 |
+| ReaRec | Tang et al., IEEE TKDE 2026 | [TangJiakai/ReaRec](https://github.com/TangJiakai/ReaRec) | 7f46432 | none stated |
+| FEARec | Du et al., SIGIR 2023 | [sudaada/FEARec](https://github.com/sudaada/FEARec) | 5e98f45 | MIT |
+| DCRec | Yang et al., WWW 2023 | [HKUDS/DCRec](https://github.com/HKUDS/DCRec) | 2338233 | MIT |
+| MS-HGAT | Sun et al., AAAI 2022 | [slingling/MS-HGAT](https://github.com/slingling/MS-HGAT) | 825b5c2 | none stated |
+| DyHGCN | Yuan et al., ECML PKDD 2020 | [chunyuanY/DyHGCN](https://github.com/chunyuanY/DyHGCN) | 54cd2c6 | none stated |
+
+Notes on the table:
+- The license column gives the license file in the repository at the pinned commit. "None stated" means that we found no license file there. Rights in that code stay with its authors, so ask them before you reuse it beyond what they allow.
+- `scripts/setup_methods.sh` downloads each repository from its authors. This repository holds our adapters and patches. The exception is EvolveGCN, whose original repository is no longer public. We include its code unmodified under its Apache 2.0 license in `methods/bench_models/EvolveGCN/upstream/`.
+- RMTPP, AttNHP, S2P2 and WSMTHP run from the EasyTPP library (Xue et al., ICLR 2024), installed as package 0.3.0. The setup script also downloads its repository at commit a346698.
+- TopoLSTM has no adapter here. We ran its released code for the reproduction and feasibility tests of the paper.
+- The MIT license of this repository covers our own code. It does not change the license of any method.
+
+We also build on these projects:
+- [RecBole](https://github.com/RUCAIBox/RecBole), on which FEARec and DCRec are built;
+- [TGB](https://github.com/shenyangHuang/TGB) and [DyGLib](https://github.com/yule-BUAA/DyGLib), whose code and datasets support the temporal graph methods;
+- [DeepHypergraph](https://github.com/iMoonLab/DeepHypergraph) and [PyTorch Geometric](https://github.com/pyg-team/pytorch_geometric), which several adapters load.
+
+If you are an author and want a credit corrected or your code removed, write to raamure@ualr.edu.
 
 ## Citation
 
