@@ -21,7 +21,7 @@ TIERS = {  # tier: (benchmark dir, floors parquet)
     "bluesky_Mid": (f"{BB}/bluesky/v0.1_ladderE/pf0.35_s1/tier_Mid", f"{BB}/eval/ladderE/floors_bluesky_Mid.parquet"),
     "bluesky_M": (f"{BB}/bluesky/v0.1_ffgrid/pf0.7_s1/tier_M", f"{BB}/eval/ffgrid/floors_pf0.7_s1_M.parquet"),
     "bluesky_L": (f"{BB}/bluesky/v0.1", f"{BB}/eval/floors_bluesky_L.parquet"),
-    "telegram_L": (f"{BB}/telegram/v0.1", f"{BB}/eval/floors_telegram_L.parquet"),
+    "telegram_Full": (f"{BB}/telegram/v0.1", f"{BB}/eval/floors_telegram_Full.parquet"),
     "reddit_S": (f"{BB}/reddit/v0.1_ladderE/pf0.35_s1/tier_S", f"{BB}/eval/ladderE/floors_reddit_S.parquet"),
     "reddit_Mid": (f"{BB}/reddit/v0.1_ladderE/pf0.35_s1/tier_Mid", f"{BB}/eval/ladderE/floors_reddit_Mid.parquet"),
     "reddit_M": (f"{BB}/reddit/v0.1_ladderE/pf0.7_s1/tier_M", f"{BB}/eval/ladderE/floors_reddit_M.parquet"),

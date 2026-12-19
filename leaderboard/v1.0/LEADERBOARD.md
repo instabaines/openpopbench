@@ -82,7 +82,7 @@ Test Hits@100 (%), mean ± sd over seeds. Heuristic rows are deterministic. † 
 | popularity | heuristic | 1.3 | 0.7 | 0.0 |
 | SASRec†✓ | sequential_recommender | 0.6 ± 0.2 | 0.4 ± 0.1 | 0.0 |
 
-## telegram_L
+## telegram_Full
 
 | method | family | all events | no-tie events | newcomers (Task 2b) |
 |---|---|---|---|---|

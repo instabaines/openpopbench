@@ -19,16 +19,32 @@ Set OPB_DATA=<root> to the folder of a downloaded release.
 import os
 
 VERSION = "v1.0"
-TIERS = ["bluesky_S", "bluesky_Mid", "bluesky_M", "bluesky_L", "telegram_L", "reddit_S", "reddit_Mid", "reddit_M", "reddit_L"]
+TIERS = ["bluesky_S", "bluesky_Mid", "bluesky_M", "bluesky_L", "telegram_Full", "reddit_S", "reddit_Mid", "reddit_M", "reddit_L"]
+ALIASES = {"telegram_L": "telegram_Full"}   # the name used in the first v1.0 upload; still accepted
 COMPARISON = ["bluesky_S", "bluesky_Mid", "reddit_S", "reddit_Mid"]
 HEURISTICS = ["popularity", "recency", "affinity", "exposure"]
 FILES = ["events", "cascades", "edges", "participants", "queries", "queries_sub10", "newcomer", "task2a", "task3"]
 
+def canon(tier):
+    """Current name of a tier (old names are accepted)."""
+    return ALIASES.get(tier, tier)
+
+
+def folder(root, tier):
+    """<root>/<tier>, or the folder under the tier's old name when only that one exists."""
+    d = os.path.join(root, tier)
+    if not os.path.isdir(d):
+        for old, new in ALIASES.items():
+            if new == tier and os.path.isdir(os.path.join(root, old)): return os.path.join(root, old)
+    return d
+
+
 def path(tier, name):
     """Absolute path of one file of a tier (name in FILES)."""
+    tier = canon(tier)
     if tier not in TIERS: raise KeyError(f"unknown tier {tier}; tiers: {', '.join(TIERS)}")
     root = os.environ.get("OPB_DATA")
-    if root: return os.path.join(root, tier, name + ".parquet")
+    if root: return os.path.join(folder(root, tier), name + ".parquet")
     try:   # the maintainers' working tree (not part of the public repository)
         from ._devtree import path as dev_path
         return dev_path(tier, name)

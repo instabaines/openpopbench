@@ -16,7 +16,7 @@ Format: Gebru et al., *Datasheets for Datasets* (CACM 2021). Numbers from the pa
   - `participants`: first-seen time. It lists all 313,047 chats seen in the corpus; the 42,983 crawled chats (`is_crawled`) are the candidates, and the others appear only as sources of forwarded posts.
 
   A cascade is an original post; an event is its first forward into another chat within 7 days.
-- **Size.** One tier (L) with 42,983 candidate chats (the crawled chats, whose complete histories are observed), 7.38M cascades, 19.1M events and 2.69M edges.
+- **Size.** One tier (Full, `telegram_Full`) with 42,983 candidate chats (the crawled chats, whose complete histories are observed), 7.38M cascades, 19.1M events and 2.69M edges.
 - **Labels.** Derived from the stream (next participant, newcomer flag, gap to the next event): query files with 20,000 queries per slice and split, plus the Task 2 flags.
 - **Missing information.** Forwards into chats outside the crawl are not observed as events. Candidates are restricted to crawled chats.
 - **Sensitive content.** The tables contain no message text, media, chat names or Telegram IDs; chats are dense integers. The topic of the source corpus (the 2024 US election) is not encoded in the tables.

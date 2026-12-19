@@ -53,7 +53,7 @@ def read_meta(sub):
 
 def files(sub, tier, task):
     out = {}
-    for f in glob.glob(os.path.join(sub, tier, f"{task}_seed*.parquet")):
+    for f in glob.glob(os.path.join(data.folder(sub, tier), f"{task}_seed*.parquet")):
         out[int(re.search(r"_seed(\d+)\.parquet$", f).group(1))] = f
     return dict(sorted(out.items()))
 

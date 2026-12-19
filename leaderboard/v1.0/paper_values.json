@@ -162,7 +162,7 @@
     0.106
    ]
   },
-  "telegram_L": {
+  "telegram_Full": {
    "task1/test/all/hits@10": [
     0.273,
     0.011
@@ -564,7 +564,7 @@
     0.006
    ]
   },
-  "telegram_L": {
+  "telegram_Full": {
    "task1/test/all/hits@10": [
     0.571,
     0.004
@@ -980,7 +980,7 @@
     0.004
    ]
   },
-  "telegram_L": {
+  "telegram_Full": {
    "task1/test/all/hits@10": [
     0.554,
     0.0
@@ -1444,7 +1444,7 @@
     null
    ]
   },
-  "telegram_L": {
+  "telegram_Full": {
    "task1/test/all/hits@10": [
     0.328,
     null
@@ -2408,7 +2408,7 @@
     0.0
    ]
   },
-  "telegram_L": {
+  "telegram_Full": {
    "task1/test/all/hits@10": [
     0.454,
     0.002
@@ -3050,7 +3050,7 @@
     0.0
    ]
   },
-  "telegram_L": {
+  "telegram_Full": {
    "task1/test/all/hits@10": [
     0.567,
     0.004
@@ -3444,7 +3444,7 @@
     0.003
    ]
   },
-  "telegram_L": {
+  "telegram_Full": {
    "task1/test/all/hits@10": [
     0.327,
     0.003
@@ -3824,7 +3824,7 @@
     0.021
    ]
   },
-  "telegram_L": {
+  "telegram_Full": {
    "task1/test/all/hits@10": [
     0.377,
     0.007
@@ -4226,7 +4226,7 @@
     0.0
    ]
   },
-  "telegram_L": {
+  "telegram_Full": {
    "task1/test/all/hits@10": [
     0.067,
     0.004
@@ -5084,7 +5084,7 @@
     0.0
    ]
   },
-  "telegram_L": {
+  "telegram_Full": {
    "task1/test/all/hits@10": [
     0.115,
     0.003

@@ -26,7 +26,7 @@ def cmd_tiers(a):
         role = "comparison" if t in data.COMPARISON else "scale"
         try: where = data.tables_dir(t)
         except FileNotFoundError: where = "(no data: set OPB_DATA)"
-        print(f"{t:12s} {role:10s} {where}")
+        print(f"{t:13s} {role:10s} {where}")
 
 
 def cmd_methods(a):
@@ -106,7 +106,7 @@ def _fmt(c):
 
 def cmd_leaderboard(a):
     res = [json.load(open(f)) for f in sorted(glob.glob(os.path.join(a.dir, "*", "results.json")))]
-    tiers = [a.tier] if a.tier else [t for t in data.TIERS if any(t in r["tiers"] for r in res)]
+    tiers = [data.canon(a.tier)] if a.tier else [t for t in data.TIERS if any(t in r["tiers"] for r in res)]
     L = [f"# OpenPopBench {data.VERSION} leaderboard", "",
          "Test Hits@100 (%), mean ± sd over seeds. Heuristic rows are deterministic. "
          "† fails the sanity gate, or is flagged by the maintainers (meta.json \"flags\", e.g. a failed reproduction gate). § scored on the 10% query subsample. ✓ verified (re-run by the maintainers).", ""]
@@ -153,20 +153,20 @@ def main(argv=None):
     p = argparse.ArgumentParser(prog="opb", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     s = p.add_subparsers(dest="cmd", required=True)
     s.add_parser("tiers").set_defaults(f=cmd_tiers); s.add_parser("methods").set_defaults(f=cmd_methods)
-    r = s.add_parser("run"); r.add_argument("method", choices=registry.METHODS); r.add_argument("tier", choices=data.TIERS)
+    r = s.add_parser("run"); r.add_argument("method", choices=registry.METHODS); r.add_argument("tier", type=data.canon, choices=data.TIERS)
     r.add_argument("--seed", type=int, default=1); r.add_argument("--budget", type=float, default=8); r.add_argument("--gpu", default="0")
     r.add_argument("--out"); r.add_argument("--score-only", action="store_true"); r.add_argument("--task3", action="store_true")
     r.add_argument("--dry-run", action="store_true"); r.set_defaults(f=cmd_run)
-    c = s.add_parser("collect"); c.add_argument("method", choices=registry.METHODS); c.add_argument("tier", choices=data.TIERS)
+    c = s.add_parser("collect"); c.add_argument("method", choices=registry.METHODS); c.add_argument("tier", type=data.canon, choices=data.TIERS)
     c.add_argument("out"); c.add_argument("--into", required=True); c.add_argument("--seeds", type=int, nargs="*"); c.set_defaults(f=cmd_collect)
     for n, f in (("validate", cmd_validate), ("evaluate", cmd_evaluate)):
         x = s.add_parser(n); x.add_argument("sub"); x.set_defaults(f=f)
     l = s.add_parser("leaderboard"); l.add_argument("dir"); l.add_argument("--tier"); l.add_argument("--out")
     l.add_argument("--save-heuristics", action="store_true", help="write DIR/heuristics.json (maintainers)"); l.set_defaults(f=cmd_leaderboard)
-    e = s.add_parser("export"); e.add_argument("tier", choices=data.TIERS); e.add_argument("dest"); e.set_defaults(f=cmd_export)
+    e = s.add_parser("export"); e.add_argument("tier", type=data.canon, choices=data.TIERS); e.add_argument("dest"); e.set_defaults(f=cmd_export)
     k = s.add_parser("leakage"); ks = k.add_subparsers(dest="action", required=True)
-    kc = ks.add_parser("cut"); kc.add_argument("tier", choices=data.TIERS); kc.add_argument("dest"); kc.add_argument("--tc", default="mid")
-    kt = ks.add_parser("test"); kt.add_argument("method", choices=registry.METHODS); kt.add_argument("tier", choices=data.TIERS)
+    kc = ks.add_parser("cut"); kc.add_argument("tier", type=data.canon, choices=data.TIERS); kc.add_argument("dest"); kc.add_argument("--tc", default="mid")
+    kt = ks.add_parser("test"); kt.add_argument("method", choices=registry.METHODS); kt.add_argument("tier", type=data.canon, choices=data.TIERS)
     kt.add_argument("--run", required=True); kt.add_argument("--cut", required=True); kt.add_argument("--seed", type=int, default=1)
     kt.add_argument("--gpu", default="0"); kt.add_argument("--repeat", action="store_true"); kt.add_argument("--train-log")
     k.set_defaults(f=cmd_leakage)
