@@ -12,7 +12,7 @@ requires-python = ">=3.9"
 dependencies = ["numpy", "pandas", "pyarrow", "scikit-learn", "duckdb", "scipy"]
 
 [project.urls]
-Homepage = "https://github.com/instabaines/openpopbench"
+Homepage = "https://github.com/COSMOS-UALR/openpopbench"
 
 [project.scripts]
 opb = "openpopbench.cli:main"

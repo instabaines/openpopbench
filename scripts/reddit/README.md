@@ -2,7 +2,7 @@
 
 Reddit's terms do not permit redistributing Reddit data or tables derived from it, so OpenPopBench releases no Reddit data. It releases three things:
 - these scripts;
-- one permutation file of integers (`reddit_id_perm.parquet`, on the Hugging Face dataset `OpenPopBench/openpopbench-reddit`);
+- one permutation file of integers (`reddit_id_perm.parquet`, in folder `reddit/` of the Hugging Face dataset `cosmos-research-center/openpopbench`);
 - content checksums.
 
 Together they rebuild the exact v1.0 Reddit tiers from the public source. A rebuild with a different pseudonymization key reproduced every table and query file, with identical content hashes.

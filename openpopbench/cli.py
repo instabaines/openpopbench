@@ -71,7 +71,7 @@ def cmd_collect(a):
         if os.path.exists(t2): pd.read_parquet(t2, columns=["event_row", "p_new"]).to_parquet(os.path.join(dst, f"task2a_seed{s}.parquet"), index=False)
     meta_p = os.path.join(a.into, "meta.json")
     if not os.path.exists(meta_p):
-        json.dump(dict(name=m["name"], family=m["family"], code="https://github.com/instabaines/openpopbench",
+        json.dump(dict(name=m["name"], family=m["family"], code="https://github.com/COSMOS-UALR/openpopbench",
                        queries=m["queries"], heuristic_inputs=m["heuristic_inputs"],
                        training="OpenPopBench v1.0 protocol: released hyperparameters, validation checkpoint selection, "
                                 "8 GPU-h per seed on comparison tiers, 24 GPU-h per seed on scale tiers", track="verified"),

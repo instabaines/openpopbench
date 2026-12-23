@@ -9,8 +9,8 @@ OpenPopBench is a training and evaluation harness and a continuous benchmark for
 | | |
 |---|---|
 | Paper | *OpenPopBench: A Benchmark for Diffusion Prediction in Open Populations* (KDD 2027 Datasets and Benchmarks, under review) |
-| Code | https://github.com/instabaines/openpopbench (MIT) |
-| Data | `OpenPopBench/openpopbench-bluesky` (rebuild files), `OpenPopBench/openpopbench-telegram` (CC BY 4.0), `OpenPopBench/openpopbench-reddit` (rebuild files) on Hugging Face |
+| Code | https://github.com/COSMOS-UALR/openpopbench (MIT) |
+| Data | [`cosmos-research-center/openpopbench`](https://huggingface.co/datasets/cosmos-research-center/openpopbench) on Hugging Face, one folder per platform: `bluesky/` (rebuild files), `telegram/` (CC BY 4.0), `reddit/` (rebuild files) |
 | Contact, takedown requests | raamure@ualr.edu |
 
 ## What the harness gives you
@@ -41,7 +41,7 @@ opb tiers                           # tiers and where their files are
 opb methods                         # registered methods
 ```
 
-Data: download a dataset from Hugging Face and point the harness at it with `export OPB_DATA=/path/to/openpopbench-v1.0`. Bluesky and Reddit are rebuilt locally from their sources with `scripts/bluesky/` and `scripts/reddit/` (see the dataset cards), because their tables are not redistributed. Telegram is downloaded as tables.
+Data: download a platform folder from Hugging Face (`huggingface-cli download cosmos-research-center/openpopbench --repo-type dataset --include 'telegram/*' --local-dir openpopbench-v1.0`) and point the harness at it with `export OPB_DATA=$PWD/openpopbench-v1.0/telegram`. Bluesky and Reddit are rebuilt locally from their sources with `scripts/bluesky/` and `scripts/reddit/` (see the folder cards), because their tables are not redistributed. Telegram is downloaded as tables.
 
 Each published method needs its own environment, because its released code pins old library versions. `bash environments/setup_envs.sh` creates them with the exact versions used for the paper (see `environments/README.md`). `bash scripts/setup_methods.sh` then fetches each method's released code at its pinned commit and applies our adapter and patch from `methods/`.
 

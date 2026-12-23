@@ -1,6 +1,6 @@
 # Rebuilding the Bluesky tiers
 
-The Bluesky tiers are built from the anonymized export of a full-network AT Protocol mirror by Balduf et al. (IMC 2024; https://bsky.leobalduf.com/datasets.html), snapshot of 14 April 2025. As for Reddit, OpenPopBench releases no Bluesky tables and does not redistribute them. It releases a rebuild package instead (Hugging Face dataset `OpenPopBench/openpopbench-bluesky`):
+The Bluesky tiers are built from the anonymized export of a full-network AT Protocol mirror by Balduf et al. (IMC 2024; https://bsky.leobalduf.com/datasets.html), snapshot of 14 April 2025. As for Reddit, OpenPopBench releases no Bluesky tables and does not redistribute them. It releases a rebuild package instead (folder `bluesky/` of the Hugging Face dataset `cosmos-research-center/openpopbench`):
 - `bluesky_id_perm.parquet`, a permutation of integers that fixes account numbering;
 - `tier_S_members.parquet`, `tier_Mid_members.parquet`, `tier_M_members.parquet`, the accounts of each sampled tier, as account numbers of the full tier;
 - `SOURCE_SHA256.txt`, checksums of the three source files;
@@ -16,7 +16,8 @@ Obtain the export from its authors (https://bsky.leobalduf.com/datasets.html) un
 ## 2. Rebuild
 
 ```bash
-bash scripts/bluesky/rebuild.sh /path/to/export /path/to/openpopbench-bluesky /path/to/out 0
+huggingface-cli download cosmos-research-center/openpopbench --repo-type dataset --include 'bluesky/*' --local-dir rebuild_files
+bash scripts/bluesky/rebuild.sh /path/to/export rebuild_files/bluesky /path/to/out 0
 export OPB_DATA=/path/to/out/release
 ```
 
